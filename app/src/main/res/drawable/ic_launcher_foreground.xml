@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- A 3x3 piece of the field: bots, food and poison. -->
+    <path android:fillColor="#FF21262D" android:pathData="M30,30h14v14h-14z" />
+    <path android:fillColor="#FF238636" android:pathData="M47,30h14v14h-14z" />
+    <path android:fillColor="#FF21262D" android:pathData="M64,30h14v14h-14z" />
+    <path android:fillColor="#FF7CC4FF" android:pathData="M30,47h14v14h-14z" />
+    <path android:fillColor="#FF21262D" android:pathData="M47,47h14v14h-14z" />
+    <path android:fillColor="#FFB62324" android:pathData="M64,47h14v14h-14z" />
+    <path android:fillColor="#FF21262D" android:pathData="M30,64h14v14h-14z" />
+    <path android:fillColor="#FFF2CC60" android:pathData="M47,64h14v14h-14z" />
+    <path android:fillColor="#FF238636" android:pathData="M64,64h14v14h-14z" />
+</vector>
