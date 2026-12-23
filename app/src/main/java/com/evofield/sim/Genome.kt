@@ -9,7 +9,7 @@ package com.evofield.sim
  *
  * There are two layouts:
  *  - classic: 13 views, 4 actions. Exactly the first version of the app.
- *  - social: 18 views (scent marks, own and foreign bots), 5 actions (adds "mark"),
+ *  - social: 18 views (scent marks, own and foreign bots), 6 actions (adds "mark" and "reproduce"),
  *    plus ability genes with a fixed point budget and a scent gene.
  *
  * This class is the only place that knows how a decision is made, so another
@@ -178,10 +178,12 @@ class Genome(
         const val ACT_LEFT = 1
         const val ACT_RIGHT = 2
         const val ACT_EAT = 3
-        /** Leave a scent mark on the bot's own cell (social layout only). */
+        /** Leave a scent mark on the bot's own cell and step forward (social layout only). */
         const val ACT_MARK = 4
+        /** Divide, or cross with the bot ahead (social layout; has an effect only in the wild mode). */
+        const val ACT_REPRODUCE = 5
         const val CLASSIC_ACTIONS = 4
-        const val SOCIAL_ACTIONS = 5
+        const val SOCIAL_ACTIONS = 6
 
         // ---- abilities
         const val T_SPEED = 0
@@ -196,8 +198,8 @@ class Genome(
 
         private const val HEX = "0123456789abcdef"
 
-        val ACTION_SYMBOLS = arrayOf("M", "L", "R", "E", "S")
-        val ACTION_NAMES = arrayOf("move", "turn left", "turn right", "eat", "mark scent")
+        val ACTION_SYMBOLS = arrayOf("M", "L", "R", "E", "S", "B")
+        val ACTION_NAMES = arrayOf("move", "turn left", "turn right", "eat", "step and mark", "reproduce")
         private val CLASSIC_KINDS = arrayOf("food", "poison", "bot", "wall")
         private val SOCIAL_KINDS = arrayOf("food", "poison", "wall", "own", "foreign")
         private val DISTANCE_CLASSES = arrayOf("next", "near", "far")

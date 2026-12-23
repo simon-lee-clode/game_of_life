@@ -62,7 +62,33 @@ data class SimSettings(
     val familySpawn: Boolean = false,
     val familyRadius: Int = 3,
     /** The mark action also steps forward, leaving the mark on the cell just left. */
-    val trailMark: Boolean = false,
+    val trailMark: Boolean = true,
+    /** Energy an extra action from the speed ability costs. */
+    val speedCost: Int = 1,
+    /**
+     * Wild mode: no generations. Bots reproduce on their own, die of hunger or old age,
+     * and the food supply limits their number. Always uses the social layout.
+     */
+    val wild: Boolean = false,
+    /** Least energy needed to reproduce by choice. Reaching the maximum energy forces a division. */
+    val reproduceEnergy: Int = 60,
+    /** Share of the parent's energy passed to the child, %. */
+    val childEnergyPct: Int = 50,
+    /** Chance that a child is born with mutations, %. */
+    val birthMutationPct: Int = 25,
+    /** Typical age at which a bot dies, ticks; each bot gets its own value within the spread. */
+    val maxAge: Int = 1500,
+    val ageSpreadPct: Int = 30,
+    /** New bots are added while fewer than this are alive. */
+    val minPopulation: Int = 20,
+    val maxPopulation: Int = 3000,
+    /** Crossing is allowed only with a bot of the same scent. */
+    val mateOwnOnly: Boolean = false,
+    /** Food and poison stop appearing above these shares of the field, % (wild mode). */
+    val foodCapPct: Float = 12f,
+    val poisonCapPct: Float = 4f,
+    /** Length of one statistics period in the wild mode, ticks. */
+    val epochTicks: Int = 500,
 ) {
     val mutantPct: Int get() = 100 - clonePct - crossPct
 
@@ -106,6 +132,18 @@ data class SimSettings(
             traitMutationPct = traitMutationPct.coerceIn(0, 100),
             scentMutationPct = scentMutationPct.coerceIn(0, 100),
             familyRadius = familyRadius.coerceIn(1, 100),
+            speedCost = speedCost.coerceIn(0, 10),
+            social = social || wild,
+            reproduceEnergy = reproduceEnergy.coerceIn(2, maxE),
+            childEnergyPct = childEnergyPct.coerceIn(5, 95),
+            birthMutationPct = birthMutationPct.coerceIn(0, 100),
+            maxAge = maxAge.coerceIn(10, 10000000),
+            ageSpreadPct = ageSpreadPct.coerceIn(0, 90),
+            minPopulation = minPopulation.coerceIn(0, 10000),
+            maxPopulation = maxPopulation.coerceIn(maxOf(pop, 10), maxOf(pop, cells / 4)),
+            foodCapPct = foodCapPct.coerceIn(0.1f, 60f),
+            poisonCapPct = poisonCapPct.coerceIn(0f, 40f),
+            epochTicks = epochTicks.coerceIn(50, 1000000),
         )
     }
 
@@ -145,6 +183,19 @@ data class SimSettings(
         "familySpawn" to familySpawn,
         "familyRadius" to familyRadius,
         "trailMark" to trailMark,
+        "speedCost" to speedCost,
+        "wild" to wild,
+        "reproduceEnergy" to reproduceEnergy,
+        "childEnergyPct" to childEnergyPct,
+        "birthMutationPct" to birthMutationPct,
+        "maxAge" to maxAge,
+        "ageSpreadPct" to ageSpreadPct,
+        "minPopulation" to minPopulation,
+        "maxPopulation" to maxPopulation,
+        "mateOwnOnly" to mateOwnOnly,
+        "foodCapPct" to foodCapPct,
+        "poisonCapPct" to poisonCapPct,
+        "epochTicks" to epochTicks,
     )
 
     companion object {
@@ -186,6 +237,19 @@ data class SimSettings(
                 familySpawn = o.bool("familySpawn", d.familySpawn),
                 familyRadius = o.int("familyRadius", d.familyRadius),
                 trailMark = o.bool("trailMark", d.trailMark),
+                speedCost = o.int("speedCost", d.speedCost),
+                wild = o.bool("wild", d.wild),
+                reproduceEnergy = o.int("reproduceEnergy", d.reproduceEnergy),
+                childEnergyPct = o.int("childEnergyPct", d.childEnergyPct),
+                birthMutationPct = o.int("birthMutationPct", d.birthMutationPct),
+                maxAge = o.int("maxAge", d.maxAge),
+                ageSpreadPct = o.int("ageSpreadPct", d.ageSpreadPct),
+                minPopulation = o.int("minPopulation", d.minPopulation),
+                maxPopulation = o.int("maxPopulation", d.maxPopulation),
+                mateOwnOnly = o.bool("mateOwnOnly", d.mateOwnOnly),
+                foodCapPct = o.float("foodCapPct", d.foodCapPct),
+                poisonCapPct = o.float("poisonCapPct", d.poisonCapPct),
+                epochTicks = o.int("epochTicks", d.epochTicks),
             ).sanitized()
         }
     }

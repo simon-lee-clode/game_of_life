@@ -32,6 +32,13 @@ class Bot(val id: Int, val genome: Genome, val family: Int, val origin: Int) {
     /** Ticks spent with at least one own bot in a neighbouring cell. */
     var nearOwn = 0
 
+    // Wild mode only.
+    /** Age at which this bot dies of old age. */
+    var maxAge = Int.MAX_VALUE
+    /** Number of ancestors back to a founder. */
+    var depth = 0
+    var children = 0
+
     companion object {
         const val ORIGIN_RANDOM = 0
         const val ORIGIN_CLONE = 1
@@ -95,7 +102,30 @@ class Stats {
     /** Share of the population carrying the most common scent, 0..1. */
     val topScentShare = Series()
 
+    // Wild mode only; one value per statistics period.
+    val population = Series()
+    val births = Series()
+    /** Share of births that came from crossing two bots, 0..1. */
+    val crossShare = Series()
+    /** Share of births the bot chose itself, as opposed to forced division at full energy, 0..1. */
+    val chosenShare = Series()
+    val avgDepth = Series()
+    /** Founder lineages that still have living descendants. */
+    val lineages = Series()
+    /** How much more often a neighbour shares the bot's scent than chance would give; 1 = no grouping. */
+    val scentGrouping = Series()
+
     val generations: Int get() = diversity.size
+
+    fun wildSeries(): List<Pair<String, Series>> = listOf(
+        Pair("population", population),
+        Pair("births", births),
+        Pair("crossShare", crossShare),
+        Pair("chosenShare", chosenShare),
+        Pair("avgDepth", avgDepth),
+        Pair("lineages", lineages),
+        Pair("scentGrouping", scentGrouping),
+    )
 
     fun socialSeries(): List<Pair<String, Series>> {
         val list = ArrayList<Pair<String, Series>>()
@@ -116,6 +146,7 @@ class World private constructor(val settings: SimSettings) {
     val w = settings.width
     val h = settings.height
     val social = settings.social
+    val wild = settings.wild
     val cells = ByteArray(w * h)
     private val botAt = IntArray(w * h)
 
@@ -156,6 +187,29 @@ class World private constructor(val settings: SimSettings) {
         private set
 
     val stats = Stats()
+
+    /** Food and poison cells currently on the field. */
+    var foodCells = 0
+        private set
+    var poisonCells = 0
+        private set
+
+    // Wild mode bookkeeping: reusable bot slots, bots born during the current tick,
+    // and sums collected over the current statistics period.
+    private var freeSlots = IntArray(0)
+    private var freeCount = 0
+    private var newborn = IntArray(0)
+    private var newbornCount = 0
+    private var epDeaths = 0
+    private var epAgeSum = 0L
+    private var epFood = 0L
+    private var epPoison = 0L
+    private var epBirths = 0
+    private var epCross = 0
+    private var epChosen = 0
+    private var epMarks = 0L
+    private var epNear = 0L
+    private var epBotTicks = 0L
 
     // ---------------------------------------------------------------- geometry
 
@@ -260,6 +314,8 @@ class World private constructor(val settings: SimSettings) {
         tick = 0
         foodAcc = 0f
         poisonAcc = 0f
+        foodCells = 0
+        poisonCells = 0
 
         // Walls: the same layout in every generation of this world.
         val wallCount = (w.toLong() * h * settings.wallPct / 100f).toInt()
@@ -299,6 +355,7 @@ class World private constructor(val settings: SimSettings) {
             val b = Bot(nextBotId++, genomes[i], families[i], origins[i])
             b.energy = settings.startEnergy
             b.dir = rng.nextInt(8)
+            if (wild) b.maxAge = drawMaxAge()
             var c = -1
             val f = families[i]
             if (f >= 0 && f < homeX.size) {
@@ -325,7 +382,11 @@ class World private constructor(val settings: SimSettings) {
             list.add(b)
         }
         bots = list
-        alive = IntArray(list.size)
+        alive = IntArray(if (wild) settings.maxPopulation + list.size + 16 else list.size)
+        freeSlots = IntArray(if (wild) alive.size else 0)
+        freeCount = 0
+        newborn = IntArray(if (wild) alive.size else 0)
+        newbornCount = 0
         deathOrder = IntArray(list.size)
         deathCount = 0
         aliveCount = 0
@@ -364,6 +425,7 @@ class World private constructor(val settings: SimSettings) {
             val c = y * w + x
             if (cells[c].toInt() == CELL_EMPTY) {
                 cells[c] = kind.toByte()
+                if (kind == CELL_FOOD) foodCells++ else poisonCells++
                 return
             }
         }
@@ -373,6 +435,7 @@ class World private constructor(val settings: SimSettings) {
 
     /** Advances the world by one tick. Returns true if a generation ended on this tick. */
     fun tick(): Boolean {
+        if (wild) return tickWild()
         // Food and poison appear at a rate that decays during the generation.
         var rate = settings.foodPerTick
         if (settings.foodHalfLife > 0) {
@@ -441,8 +504,19 @@ class World private constructor(val settings: SimSettings) {
             actions = 2
         }
         for (k in 0 until actions) {
+            if (k > 0) {
+                // The extra action from speed is paid for.
+                b.energy -= settings.speedCost
+                if (b.energy <= 0) break
+            }
             act(index, b, damage)
             if (b.energy <= 0) break
+        }
+
+        if (wild) {
+            epBotTicks++
+            // Full energy forces a division, so a population can never stall for lack of the action.
+            if (b.energy >= settings.maxEnergy) reproduce(index, b, false)
         }
 
         // Standing next to own bots can make the tick free.
@@ -451,6 +525,7 @@ class World private constructor(val settings: SimSettings) {
             val own = ownNeighbours(b)
             if (own > 0) {
                 b.nearOwn++
+                if (wild) epNear++
                 val chance = minOf(settings.warmthCapPct, own * traits[Genome.T_SOCIAL] * settings.warmthPct)
                 if (chance > 0 && rng.nextInt(100) < chance) {
                     pay = false
@@ -460,7 +535,7 @@ class World private constructor(val settings: SimSettings) {
         }
         if (pay) b.energy -= 1
         b.age++
-        if (b.energy <= 0) kill(index, b)
+        if (b.energy <= 0 || b.age >= b.maxAge) kill(index, b)
     }
 
     private fun kill(index: Int, b: Bot) {
@@ -469,7 +544,14 @@ class World private constructor(val settings: SimSettings) {
         val c = b.y * w + b.x
         cells[c] = CELL_EMPTY.toByte()
         botAt[c] = -1
-        deathOrder[deathCount++] = index
+        if (wild) {
+            epDeaths++
+            epAgeSum += b.age
+            epFood += b.foodEaten
+            epPoison += b.poisonEaten
+        } else {
+            deathOrder[deathCount++] = index
+        }
     }
 
     /** Looks, picks the rule for the current state and view, and performs its action. */
@@ -492,6 +574,9 @@ class World private constructor(val settings: SimSettings) {
                     if (c == CELL_POISON) {
                         b.energy -= poisonDamage
                         b.poisonEaten++
+                        poisonCells--
+                    } else if (c == CELL_FOOD) {
+                        foodCells--
                     }
                     val from = b.y * w + b.x
                     cells[from] = CELL_EMPTY.toByte()
@@ -513,10 +598,12 @@ class World private constructor(val settings: SimSettings) {
                     cells[t] = CELL_EMPTY.toByte()
                     b.energy = minOf(settings.maxEnergy, b.energy + settings.foodEnergy)
                     b.foodEaten++
+                    foodCells--
                 } else if (c == CELL_POISON) {
                     cells[t] = CELL_EMPTY.toByte()
                     b.energy -= poisonDamage
                     b.poisonEaten++
+                    poisonCells--
                 }
             }
             Genome.ACT_MARK -> {
@@ -528,6 +615,7 @@ class World private constructor(val settings: SimSettings) {
                     markUntil[c] = tick + duration
                 }
                 b.marks++
+                if (wild) epMarks++
                 if (settings.trailMark) {
                     // Step forward if the way is clear, so a trail costs no extra turns.
                     val tx = wrapX(b.x + DX[b.dir])
@@ -544,7 +632,270 @@ class World private constructor(val settings: SimSettings) {
                     }
                 }
             }
+            Genome.ACT_REPRODUCE -> {
+                // In the arena this is a wasted turn; in the wild it makes a child.
+                if (wild && b.energy >= settings.reproduceEnergy) reproduce(index, b, true)
+            }
         }
+    }
+
+    // ---------------------------------------------------------------- wild mode
+
+    private fun drawMaxAge(): Int {
+        val spread = settings.maxAge * settings.ageSpreadPct / 100
+        return maxOf(1, settings.maxAge - spread + rng.nextInt(2 * spread + 1))
+    }
+
+    private fun freeNeighbour(b: Bot): Int {
+        val start = rng.nextInt(8)
+        for (k in 0 until 8) {
+            val d = (start + k) and 7
+            val c = wrapY(b.y + DY[d]) * w + wrapX(b.x + DX[d])
+            if (cells[c].toInt() == CELL_EMPTY) return c
+        }
+        return -1
+    }
+
+    /**
+     * Makes a child of [b]. By choice: into the empty cell ahead (a copy), or, when a bot
+     * stands ahead, crossed with it and placed on any free neighbouring cell.
+     * Forced (full energy): a copy on any free neighbouring cell.
+     */
+    private fun reproduce(index: Int, b: Bot, chosen: Boolean) {
+        if (aliveCount + newbornCount >= settings.maxPopulation) return
+        var target = -1
+        var partner: Bot? = null
+        if (chosen) {
+            val ahead = wrapY(b.y + DY[b.dir]) * w + wrapX(b.x + DX[b.dir])
+            val c = cells[ahead].toInt()
+            if (c == CELL_EMPTY) {
+                target = ahead
+            } else if (c == CELL_BOT) {
+                val other = bots[botAt[ahead]]
+                if (!settings.mateOwnOnly || other.genome.scent == b.genome.scent) {
+                    partner = other
+                    target = freeNeighbour(b)
+                }
+            }
+        } else {
+            target = freeNeighbour(b)
+        }
+        if (target < 0) return
+
+        var origin = Bot.ORIGIN_CLONE
+        var genome = b.genome
+        if (partner != null) {
+            genome = Genome.cross(b.genome, partner.genome, rng)
+            origin = Bot.ORIGIN_CROSS
+        }
+        if (rng.nextInt(100) < settings.birthMutationPct) {
+            if (genome === b.genome) genome = genome.copy()
+            mutate(genome)
+            if (origin == Bot.ORIGIN_CLONE) origin = Bot.ORIGIN_MUTANT
+        }
+
+        val child = Bot(nextBotId++, genome, b.family, origin)
+        val share = b.energy * settings.childEnergyPct / 100
+        child.energy = maxOf(1, share)
+        b.energy -= share
+        child.dir = rng.nextInt(8)
+        child.maxAge = drawMaxAge()
+        child.depth = b.depth + 1
+        b.children++
+        placeNewborn(child, target)
+        epBirths++
+        if (partner != null) epCross++
+        if (chosen) epChosen++
+    }
+
+    private fun mutate(g: Genome) {
+        val count = 1 + rng.nextInt(settings.mutationMax)
+        for (m in 0 until count) g.mutateOne(rng)
+        if (rng.nextInt(100) < settings.traitMutationPct) g.mutateTraits(rng)
+        if (rng.nextInt(100) < settings.scentMutationPct) g.scent = rng.nextInt(settings.scents)
+    }
+
+    private fun placeNewborn(child: Bot, cell: Int) {
+        val slot: Int
+        if (freeCount > 0) {
+            slot = freeSlots[--freeCount]
+            bots[slot] = child
+        } else {
+            slot = bots.size
+            bots.add(child)
+        }
+        child.x = cell % w
+        child.y = cell / w
+        cells[cell] = CELL_BOT.toByte()
+        botAt[cell] = slot
+        newborn[newbornCount++] = slot
+    }
+
+    private fun tickWild(): Boolean {
+        // A steady supply, switched off while the field already holds enough.
+        val cellCount = w.toLong() * h
+        foodAcc += settings.foodPerTick
+        while (foodAcc >= 1f) {
+            foodAcc -= 1f
+            if (foodCells < cellCount * settings.foodCapPct / 100f) spawn(CELL_FOOD, 1)
+        }
+        poisonAcc += settings.foodPerTick * settings.poisonRatio
+        while (poisonAcc >= 1f) {
+            poisonAcc -= 1f
+            if (poisonCells < cellCount * settings.poisonCapPct / 100f) spawn(CELL_POISON, 1)
+        }
+
+        val n = aliveCount
+        if (n > 0) {
+            val start = rng.nextInt(n)
+            for (k in 0 until n) {
+                var j = start + k
+                if (j >= n) j -= n
+                stepSocialBot(alive[j])
+            }
+            // Drop the dead, release their slots, then let the newborn join.
+            var m = 0
+            for (k in 0 until n) {
+                val i = alive[k]
+                if (bots[i].alive) alive[m++] = i else freeSlots[freeCount++] = i
+            }
+            aliveCount = m
+        }
+        for (k in 0 until newbornCount) alive[aliveCount++] = newborn[k]
+        newbornCount = 0
+
+        // Keep a minimum population going: one newcomer per tick while it is too small.
+        if (aliveCount < settings.minPopulation) addNewcomer()
+
+        tick++
+        totalTicks++
+        if (tick % settings.epochTicks == 0) {
+            endEpoch()
+            return true
+        }
+        return false
+    }
+
+    private fun addNewcomer() {
+        val cell = findFreeCell()
+        if (cell < 0) return
+        val genome: Genome
+        val family: Int
+        if (parents.isNotEmpty()) {
+            family = rng.nextInt(parents.size)
+            genome = parents[family].copy()
+            mutate(genome)
+        } else {
+            family = -1
+            genome = Genome.randomSocial(settings.states, settings.traitBudget, settings.scents, rng)
+        }
+        val b = Bot(nextBotId++, genome, family, if (family < 0) Bot.ORIGIN_RANDOM else Bot.ORIGIN_MUTANT)
+        b.energy = settings.startEnergy
+        b.dir = rng.nextInt(8)
+        b.maxAge = drawMaxAge()
+        placeNewborn(b, cell)
+        alive[aliveCount++] = newborn[--newbornCount]
+    }
+
+    /** Closes a statistics period of the wild mode. */
+    private fun endEpoch() {
+        val n = aliveCount
+        stats.avgLifespan.add(if (epDeaths > 0) epAgeSum.toFloat() / epDeaths else 0f)
+        stats.genLength.add(settings.epochTicks.toFloat())
+        stats.avgFood.add(if (epDeaths > 0) epFood.toFloat() / epDeaths else 0f)
+        stats.avgPoison.add(if (epDeaths > 0) epPoison.toFloat() / epDeaths else 0f)
+
+        val traitSum = LongArray(Genome.TRAITS)
+        val scentCount = IntArray(16)
+        val familySeen = BooleanArray(maxOf(1, parents.size))
+        var depthSum = 0L
+        for (k in 0 until n) {
+            val b = bots[alive[k]]
+            for (t in 0 until Genome.TRAITS) traitSum[t] += b.genome.traits[t]
+            scentCount[b.genome.scent and 15]++
+            depthSum += b.depth
+            if (b.family >= 0 && b.family < familySeen.size) familySeen[b.family] = true
+        }
+        for (t in 0 until Genome.TRAITS) stats.traitAvg[t].add(if (n > 0) traitSum[t].toFloat() / n else 0f)
+        stats.marksPerBot.add(if (epBotTicks > 0) epMarks.toFloat() * settings.epochTicks / epBotTicks else 0f)
+        stats.nearOwnShare.add(if (epBotTicks > 0) epNear.toFloat() / epBotTicks else 0f)
+        var kinds = 0
+        var top = 0
+        var chance = 0f
+        for (c in scentCount) {
+            if (c > 0) kinds++
+            if (c > top) top = c
+            if (n > 0) chance += (c.toFloat() / n) * (c.toFloat() / n)
+        }
+        stats.scentKinds.add(kinds.toFloat())
+        stats.topScentShare.add(if (n > 0) top.toFloat() / n else 0f)
+
+        stats.population.add(n.toFloat())
+        stats.births.add(epBirths.toFloat())
+        stats.crossShare.add(if (epBirths > 0) epCross.toFloat() / epBirths else 0f)
+        stats.chosenShare.add(if (epBirths > 0) epChosen.toFloat() / epBirths else 0f)
+        stats.avgDepth.add(if (n > 0) depthSum.toFloat() / n else 0f)
+        var lines = 0
+        for (seen in familySeen) if (seen) lines++
+        stats.lineages.add(lines.toFloat())
+        stats.scentGrouping.add(measureGrouping(chance))
+        stats.diversity.add(measureWildDiversity())
+
+        epDeaths = 0
+        epAgeSum = 0L
+        epFood = 0L
+        epPoison = 0L
+        epBirths = 0
+        epCross = 0
+        epChosen = 0
+        epMarks = 0L
+        epNear = 0L
+        epBotTicks = 0L
+        generation++
+    }
+
+    /**
+     * Among bots within 6 cells of each other, how often two share a scent,
+     * divided by how often two random bots of the population would.
+     */
+    private fun measureGrouping(chance: Float): Float {
+        if (chance <= 0f || chance >= 0.999f) return 1f
+        var pairs = 0L
+        var same = 0L
+        val r = 6
+        for (k in 0 until aliveCount) {
+            val b = bots[alive[k]]
+            for (dy in -r..r) {
+                val y = Math.floorMod(b.y + dy, h)
+                for (dx in -r..r) {
+                    if (dx == 0 && dy == 0) continue
+                    val o = botAt[y * w + Math.floorMod(b.x + dx, w)]
+                    if (o >= 0) {
+                        pairs++
+                        if (bots[o].genome.scent == b.genome.scent) same++
+                    }
+                }
+            }
+        }
+        return if (pairs > 0) (same.toFloat() / pairs) / chance else 1f
+    }
+
+    private fun measureWildDiversity(): Float {
+        val n = aliveCount
+        if (n < 2) return 0f
+        val local = Rng(settings.seed xor (generation.toLong() * 7919L))
+        val pairs = minOf(300, n * (n - 1) / 2)
+        var sum = 0L
+        var size = 1
+        for (i in 0 until pairs) {
+            val a = local.nextInt(n)
+            var b = local.nextInt(n - 1)
+            if (b >= a) b++
+            val ga = bots[alive[a]].genome
+            size = ga.size
+            sum += ga.distance(bots[alive[b]].genome)
+        }
+        return sum.toFloat() / (pairs.toFloat() * size)
     }
 
     // ---------------------------------------------------------------- selection and breeding
