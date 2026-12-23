@@ -39,6 +39,30 @@ data class SimSettings(
     /** Safety limit for one generation; the best by energy are taken when reached. */
     val maxGenTicks: Int = 20000,
     val seed: Long = 1L,
+    /**
+     * Social layout: ability genes, scent marks, own/foreign recognition, herd warmth.
+     * Off keeps the classic rules of the first version.
+     */
+    val social: Boolean = false,
+    /** Ability points every bot has to distribute. */
+    val traitBudget: Int = 10,
+    /** Number of different scent tags. */
+    val scents: Int = 8,
+    /** How long a scent mark lasts, in ticks per point of the pheromone ability. */
+    val markTicks: Int = 40,
+    /** Chance in % to skip the energy cost of a tick, per own neighbour and per point of sociality. */
+    val warmthPct: Int = 4,
+    /** Upper limit of that chance, %. */
+    val warmthCapPct: Int = 50,
+    /** Chance in % that a mutant also moves one ability point. */
+    val traitMutationPct: Int = 30,
+    /** Chance in % that a mutant also gets a new random scent. */
+    val scentMutationPct: Int = 5,
+    /** Children of one parent start next to each other instead of scattered over the field. */
+    val familySpawn: Boolean = false,
+    val familyRadius: Int = 3,
+    /** The mark action also steps forward, leaving the mark on the cell just left. */
+    val trailMark: Boolean = false,
 ) {
     val mutantPct: Int get() = 100 - clonePct - crossPct
 
@@ -74,6 +98,14 @@ data class SimSettings(
             crossPct = cross,
             mutationMax = mutationMax.coerceIn(1, 50),
             maxGenTicks = maxGenTicks.coerceIn(100, 10000000),
+            traitBudget = traitBudget.coerceIn(0, Genome.TRAITS * Genome.TRAIT_MAX),
+            scents = scents.coerceIn(1, 16),
+            markTicks = markTicks.coerceIn(0, 100000),
+            warmthPct = warmthPct.coerceIn(0, 100),
+            warmthCapPct = warmthCapPct.coerceIn(0, 95),
+            traitMutationPct = traitMutationPct.coerceIn(0, 100),
+            scentMutationPct = scentMutationPct.coerceIn(0, 100),
+            familyRadius = familyRadius.coerceIn(1, 100),
         )
     }
 
@@ -102,6 +134,17 @@ data class SimSettings(
         "mutationMax" to mutationMax,
         "maxGenTicks" to maxGenTicks,
         "seed" to seed,
+        "social" to social,
+        "traitBudget" to traitBudget,
+        "scents" to scents,
+        "markTicks" to markTicks,
+        "warmthPct" to warmthPct,
+        "warmthCapPct" to warmthCapPct,
+        "traitMutationPct" to traitMutationPct,
+        "scentMutationPct" to scentMutationPct,
+        "familySpawn" to familySpawn,
+        "familyRadius" to familyRadius,
+        "trailMark" to trailMark,
     )
 
     companion object {
@@ -132,6 +175,17 @@ data class SimSettings(
                 mutationMax = o.int("mutationMax", d.mutationMax),
                 maxGenTicks = o.int("maxGenTicks", d.maxGenTicks),
                 seed = o.long("seed", d.seed),
+                social = o.bool("social", d.social),
+                traitBudget = o.int("traitBudget", d.traitBudget),
+                scents = o.int("scents", d.scents),
+                markTicks = o.int("markTicks", d.markTicks),
+                warmthPct = o.int("warmthPct", d.warmthPct),
+                warmthCapPct = o.int("warmthCapPct", d.warmthCapPct),
+                traitMutationPct = o.int("traitMutationPct", d.traitMutationPct),
+                scentMutationPct = o.int("scentMutationPct", d.scentMutationPct),
+                familySpawn = o.bool("familySpawn", d.familySpawn),
+                familyRadius = o.int("familyRadius", d.familyRadius),
+                trailMark = o.bool("trailMark", d.trailMark),
             ).sanitized()
         }
     }
