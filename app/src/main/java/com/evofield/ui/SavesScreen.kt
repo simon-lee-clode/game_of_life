@@ -178,7 +178,7 @@ fun SavesScreen(frame: Frame, onBack: () -> Unit) {
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Chip(text = "Save best of last generation", enabled = frame.hasParents) {
+                Chip(text = "Save best bots", enabled = frame.hasParents) {
                     Sim.saveParentsToLibrary(genomeName)
                 }
                 Chip(text = "Save selected bot", enabled = frame.selection?.bot != null) {

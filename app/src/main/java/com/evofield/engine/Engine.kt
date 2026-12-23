@@ -30,6 +30,22 @@ class BotInfo(
     val actions: ByteArray,
     val next: ByteArray,
     val usage: IntArray,
+    /** Social layout: more views and actions, abilities and a scent. */
+    val social: Boolean,
+    /** Rows of the rule table (views). */
+    val percepts: Int,
+    /** States the bot may use; fewer than [states] when its mind ability is low. */
+    val usableStates: Int,
+    val traits: ByteArray,
+    val scent: Int,
+    val vision: Int,
+    val energyCap: Int,
+    /** Age of death from old age, or 0 when bots do not age. */
+    val maxAge: Int,
+    val depth: Int,
+    val children: Int,
+    val marks: Int,
+    val warmSaved: Int,
 )
 
 class Selection(val x: Int, val y: Int, val cell: Int, val bot: BotInfo?)
@@ -53,6 +69,9 @@ class Frame(
     val ticksPerSecond: Float,
     val lastAvgLifespan: Float,
     val hasParents: Boolean,
+    val showMarks: Boolean,
+    /** Mean ability points of the living bots (social layout), else empty. */
+    val avgTraits: FloatArray,
     val selection: Selection?,
     /** Bots inside the viewport when details are on: x, y, energy, dir for each. */
     val botData: IntArray,
@@ -90,6 +109,7 @@ class Engine(initial: World) {
     private var running = false
     private var speed = SPEED_X1
     private var colorMode = COLOR_FAMILY
+    private var showMarks = false
     private var pendingSteps = 0
     private var selectedBotId = -1
     private var selectedIndex = -1
@@ -150,6 +170,11 @@ class Engine(initial: World) {
         dirty = true
     }
 
+    fun setShowMarks(value: Boolean) = post {
+        showMarks = value
+        dirty = true
+    }
+
     fun select(x: Int, y: Int) = post {
         val w = world
         if (x < 0 || y < 0 || x >= w.w || y >= w.h) {
@@ -186,6 +211,16 @@ class Engine(initial: World) {
         replaceWorld(World.create(settings, seed))
     }
 
+    /**
+     * Starts a new world populated by the best bots of the current one:
+     * the way from the arena into the wild.
+     */
+    fun release(settings: SimSettings) = post {
+        val w = world
+        val best = w.bestGenomes(maxOf(1, w.settings.survivors))
+        replaceWorld(World.create(settings, if (best.isEmpty()) null else best))
+    }
+
     /** Loads a saved world; [done] gets null on success or an error text. Called on the engine thread. */
     fun loadWorld(json: String, done: (String?) -> Unit) = post {
         try {
@@ -216,10 +251,12 @@ class Engine(initial: World) {
     /** Parents of the current generation as a library entry, or null if there are none. */
     fun requestParents(name: String, done: (GenomeSet?) -> Unit) = post {
         val w = world
-        if (w.parents.isEmpty()) {
+        val best = w.bestGenomes(maxOf(1, w.settings.survivors))
+        if (best.isEmpty()) {
             done(null)
         } else {
-            done(GenomeSet(name, w.settings.states, w.parents.toList(), w.generation, w.parentsAvgLifespan))
+            val life = if (w.wild) w.stats.avgLifespan.last() else w.parentsAvgLifespan
+            done(GenomeSet(name, w.settings.states, best, w.generation, life))
         }
     }
 
@@ -355,7 +392,9 @@ class Engine(initial: World) {
             colorMode = colorMode,
             ticksPerSecond = if (running) tps else 0f,
             lastAvgLifespan = w.stats.avgLifespan.last(),
-            hasParents = w.parents.isNotEmpty(),
+            hasParents = w.parents.isNotEmpty() || (w.wild && w.aliveCount > 0),
+            showMarks = showMarks,
+            avgTraits = averageTraits(w),
             selection = selection,
             botData = collectBots(w),
         )
@@ -374,6 +413,19 @@ class Engine(initial: World) {
             }
         }
         return null
+    }
+
+    private fun averageTraits(w: World): FloatArray {
+        if (!w.social) return EMPTY_FLOATS
+        val sum = FloatArray(Genome.TRAITS)
+        var n = 0
+        for (b in w.bots) {
+            if (!b.alive) continue
+            n++
+            for (t in 0 until Genome.TRAITS) sum[t] += b.genome.traits[t]
+        }
+        if (n > 0) for (t in 0 until Genome.TRAITS) sum[t] /= n
+        return sum
     }
 
     private fun botInfo(w: World, b: Bot): BotInfo = BotInfo(
@@ -395,6 +447,18 @@ class Engine(initial: World) {
         actions = b.genome.action,
         next = b.genome.next,
         usage = b.usage.copyOf(),
+        social = b.genome.social,
+        percepts = b.genome.percepts,
+        usableStates = b.genome.usableStates,
+        traits = b.genome.traits,
+        scent = b.genome.scent,
+        vision = w.visionOf(b),
+        energyCap = w.energyCap(b),
+        maxAge = if (b.maxAge == Int.MAX_VALUE) 0 else b.maxAge,
+        depth = b.depth,
+        children = b.children,
+        marks = b.marks,
+        warmSaved = b.warmSaved,
     )
 
     private fun collectBots(w: World): IntArray {
@@ -426,11 +490,26 @@ class Engine(initial: World) {
         for (i in 0 until n) {
             px[i] = CELL_COLORS[cells[i].toInt()]
         }
+        if (showMarks && w.social) {
+            // Live scent marks tint the empty cells they lie on.
+            val until = w.markUntil
+            val scent = w.markScent
+            val now = w.tick
+            for (i in 0 until n) {
+                if (until[i] > now && cells[i].toInt() == World.CELL_EMPTY) {
+                    px[i] = MARK_COLORS[(scent[i].toInt() - 1) and 15]
+                }
+            }
+        }
         val maxE = w.settings.maxEnergy
-        val byEnergy = colorMode == COLOR_ENERGY
+        val mode = if (colorMode == COLOR_SCENT && !w.social) COLOR_FAMILY else colorMode
         for (b in w.bots) {
             if (!b.alive) continue
-            px[b.y * w.w + b.x] = if (byEnergy) energyColor(b.energy, maxE) else familyColor(b.family)
+            px[b.y * w.w + b.x] = when (mode) {
+                COLOR_ENERGY -> energyColor(b.energy, maxE)
+                COLOR_SCENT -> scentColor(b.genome.scent)
+                else -> familyColor(b.family)
+            }
         }
         synchronized(pixelLock) {
             val t = front
@@ -450,6 +529,7 @@ class Engine(initial: World) {
 
         const val COLOR_FAMILY = 0
         const val COLOR_ENERGY = 1
+        const val COLOR_SCENT = 2
 
         private const val FRAME_MS = 16L
         private const val SLOW_INTERVAL_NS = 200_000_000L
@@ -457,6 +537,7 @@ class Engine(initial: World) {
         private const val LONG_BATCH_NS = 120_000_000L
         private const val MAX_DETAIL_BOTS = 4000
         private val EMPTY_INTS = IntArray(0)
+        private val EMPTY_FLOATS = FloatArray(0)
 
         const val COLOR_BACKGROUND = 0xFF0D1117.toInt()
         const val COLOR_FOOD = 0xFF238636.toInt()
@@ -474,6 +555,14 @@ class Engine(initial: World) {
             val hue = (i * 137.508f + 200f) % 360f
             hsv(hue, 0.45f + 0.15f * (i % 3), 1f)
         }
+
+        /** One clearly different hue per scent tag. */
+        private val SCENT_COLORS = IntArray(16) { i -> hsv(i * 360f / 16f * 5f % 360f + 10f, 0.62f, 1f) }
+
+        /** The same hues, darkened towards the background, for marks on the ground. */
+        private val MARK_COLORS = IntArray(16) { i -> hsv(i * 360f / 16f * 5f % 360f + 10f, 0.7f, 0.33f) }
+
+        fun scentColor(scent: Int): Int = SCENT_COLORS[scent and 15]
 
         fun familyColor(family: Int): Int =
             if (family < 0) COLOR_NO_FAMILY else FAMILY_COLORS[family % FAMILY_COLORS.size]

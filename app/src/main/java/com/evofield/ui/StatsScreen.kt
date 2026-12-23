@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.evofield.engine.Frame
+import com.evofield.sim.Genome
 import com.evofield.sim.Series
 import kotlin.math.floor
 import kotlin.math.log10
@@ -83,10 +84,19 @@ fun StatsScreen(frame: Frame, onBack: () -> Unit) {
     ) {
         ScreenHeader(title = "Statistics", onBack = onBack)
         Column(modifier = Modifier.padding(horizontal = 12.dp)) {
+            val wild = frame.settings.wild
+            val social = frame.settings.social
+            // What one point on the horizontal axis stands for.
+            val unit = if (wild) "period" else "gen"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Generation ${frame.generation}, $count finished. One point per generation; " +
-                        "tap a chart to read a value.",
+                    text = if (wild) {
+                        "Wild mode: one point per period of ${frame.settings.epochTicks} ticks, " +
+                            "$count so far. Tap a chart to read a value."
+                    } else {
+                        "Generation ${frame.generation}, $count finished. One point per generation; " +
+                            "tap a chart to read a value."
+                    },
                     color = Ink2,
                     fontSize = 13.sp,
                     modifier = Modifier.weight(1f),
@@ -98,11 +108,64 @@ fun StatsScreen(frame: Frame, onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(8.dp))
-            ChartCard("Average lifespan", "ticks lived, mean over all bots of a generation", stats.avgLifespan, count, 1)
-            ChartCard("Generation length", "ticks until only the survivors were left", stats.genLength, count, 0)
-            ChartCard("Food eaten", "per bot", stats.avgFood, count, 1)
-            ChartCard("Poison hits", "per bot, eaten or stepped on", stats.avgPoison, count, 2)
-            ChartCard("Genome diversity", "share of rules that differ between two random bots", stats.diversity, count, 3)
+            if (social && frame.avgTraits.size >= Genome.TRAITS) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 6.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ChartSurface)
+                        .padding(12.dp)
+                ) {
+                    Text(
+                        text = "Abilities now",
+                        color = Color(ChartInk),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "average points of the living bots",
+                        color = Color(ChartInk2),
+                        fontSize = 12.sp,
+                    )
+                    Radar(
+                        values = frame.avgTraits,
+                        labels = Genome.TRAIT_SHORT,
+                        max = Genome.TRAIT_MAX.toFloat(),
+                        modifier = Modifier.fillMaxWidth().height(230.dp),
+                    )
+                }
+            }
+
+            if (wild) {
+                ChartCard("Population", "bots alive at the end of the period", stats.population, count, 0, unit)
+                ChartCard("Age at death", "ticks, mean over bots that died in the period", stats.avgLifespan, count, 1, unit)
+                ChartCard("Births", "per period", stats.births, count, 0, unit)
+                ChartCard("Births by choice", "share the bots started themselves; the rest is forced division at full energy", stats.chosenShare, count, 2, unit)
+                ChartCard("Births by crossing", "share of children with two parents", stats.crossShare, count, 2, unit)
+                ChartCard("Lineage depth", "ancestors back to a founder, mean", stats.avgDepth, count, 0, unit)
+                ChartCard("Founder lineages", "founders that still have living descendants", stats.lineages, count, 0, unit)
+            } else {
+                ChartCard("Average lifespan", "ticks lived, mean over all bots of a generation", stats.avgLifespan, count, 1, unit)
+                ChartCard("Generation length", "ticks until only the survivors were left", stats.genLength, count, 0, unit)
+            }
+            ChartCard("Food eaten", "per bot", stats.avgFood, count, 1, unit)
+            ChartCard("Poison hits", "per bot, eaten or stepped on", stats.avgPoison, count, 2, unit)
+            ChartCard("Genome diversity", "share of rules that differ between two random bots", stats.diversity, count, 3, unit)
+
+            if (social) {
+                ChartCard("Scents", "number of different scents in the population", stats.scentKinds, count, 0, unit)
+                ChartCard("Largest scent group", "share of the population with the most common scent", stats.topScentShare, count, 2, unit)
+                if (wild) {
+                    ChartCard("Scent grouping", "how much more often a neighbour shares the scent than chance; 1 = no groups", stats.scentGrouping, count, 2, unit)
+                }
+                ChartCard("Time next to own", "share of life spent beside a bot of the same scent", stats.nearOwnShare, count, 2, unit)
+                ChartCard("Scent marks", if (wild) "left per bot in one period" else "left per bot", stats.marksPerBot, count, 1, unit)
+                SectionTitle("Abilities over time, average points")
+                for (t in 0 until Genome.TRAITS) {
+                    ChartCard(Genome.TRAIT_SHORT[t], Genome.TRAIT_NAMES[t], stats.traitAvg[t], count, 2, unit, compact = true)
+                }
+            }
             Spacer(Modifier.height(16.dp))
         }
     }
@@ -126,7 +189,15 @@ private fun niceCeil(v: Float): Float {
 }
 
 @Composable
-private fun ChartCard(title: String, subtitle: String, series: Series, count: Int, decimals: Int) {
+private fun ChartCard(
+    title: String,
+    subtitle: String,
+    series: Series,
+    count: Int,
+    decimals: Int,
+    unit: String,
+    compact: Boolean = false,
+) {
     // Fraction of the plot width the user tapped; negative means nothing selected.
     var picked by remember { mutableStateOf(-1f) }
     val paint = remember { Paint().apply { isAntiAlias = true } }
@@ -156,12 +227,12 @@ private fun ChartCard(title: String, subtitle: String, series: Series, count: In
         }
         Spacer(Modifier.height(8.dp))
         if (n == 0) {
-            Text(text = "No finished generations yet.", color = Color(ChartInk2), fontSize = 13.sp)
+            Text(text = "Nothing to show yet.", color = Color(ChartInk2), fontSize = 13.sp)
         } else {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(150.dp)
+                    .height(if (compact) 96.dp else 150.dp)
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = { pos ->
                             val leftPad = 40.dp.toPx()
@@ -230,7 +301,7 @@ private fun ChartCard(title: String, subtitle: String, series: Series, count: In
                     drawLine(ChartAxis, Offset(x, topPad), Offset(x, topPad + plotH), strokeWidth = 1.dp.toPx())
                     drawCircle(ChartSurface, radius = 6.dp.toPx(), center = Offset(x, yOf(min(v, yMax))))
                     drawCircle(ChartLine, radius = 4.dp.toPx(), center = Offset(x, yOf(min(v, yMax))))
-                    pickedText = "gen " + gen + ": " + formatValue(v, decimals)
+                    pickedText = unit + " " + gen + ": " + formatValue(v, decimals)
                 }
 
                 drawIntoCanvas { canvas ->
@@ -249,7 +320,7 @@ private fun ChartCard(title: String, subtitle: String, series: Series, count: In
                         )
                     }
                     paint.textAlign = Paint.Align.LEFT
-                    native.drawText("gen 0", leftPad, size.height - 3.dp.toPx(), paint)
+                    native.drawText(unit + " 0", leftPad, size.height - 3.dp.toPx(), paint)
                     paint.textAlign = Paint.Align.RIGHT
                     native.drawText((n - 1).toString(), size.width, size.height - 3.dp.toPx(), paint)
                     if (pickedText.isNotEmpty()) {

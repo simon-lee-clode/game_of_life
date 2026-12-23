@@ -72,4 +72,47 @@ class SimTest {
         runTo(world, 2)
         assertEquals(2, world.stats.generations)
     }
+
+    @Test
+    fun socialArenaSavesAndContinues() {
+        val settings = SimSettings(social = true, patches = true, states = 12)
+        val original = World.create(settings)
+        runTo(original, 10)
+        repeat(33) { original.tick() }
+        val json = original.toJson()
+        val loaded = World.fromJson(json)
+        assertEquals(json, loaded.toJson())
+        runTo(original, 18)
+        runTo(loaded, 18)
+        assertEquals(original.toJson(), loaded.toJson())
+    }
+
+    @Test
+    fun wildWorldSavesAndContinues() {
+        val settings = SimSettings(
+            wild = true, patches = true, states = 12, familySpawn = true,
+            oasisMoveTicks = 60, oasisLifeTicks = 6000,
+        )
+        val original = World.create(settings)
+        runTo(original, 20)
+        repeat(137) { original.tick() }
+        val json = original.toJson()
+        val loaded = World.fromJson(json)
+        assertEquals(json, loaded.toJson())
+        runTo(original, 30)
+        runTo(loaded, 30)
+        assertEquals(original.toJson(), loaded.toJson())
+        assertTrue("a wild population should keep itself going", original.aliveCount >= settings.minPopulation)
+    }
+
+    @Test
+    fun arenaBotsCanBeReleasedIntoTheWild() {
+        val classic = World.create(SimSettings())
+        runTo(classic, 40)
+        val wild = World.create(SimSettings(wild = true, patches = true, seed = 3), classic.bestGenomes(10))
+        runTo(wild, 10)
+        assertTrue(wild.bots[0].genome.social)
+        assertEquals(10, wild.stats.population.size)
+        assertTrue(wild.bestGenomes(10).isNotEmpty())
+    }
 }

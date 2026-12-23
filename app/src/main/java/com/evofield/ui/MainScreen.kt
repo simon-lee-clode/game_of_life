@@ -43,10 +43,10 @@ import com.evofield.engine.Engine
 import com.evofield.engine.Frame
 import com.evofield.sim.Bot
 import com.evofield.sim.Genome
-import com.evofield.sim.World
 
 private val HEADINGS = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 private val CELL_NAMES = arrayOf("empty", "food", "poison", "bot", "wall")
+private val COLOR_MODE_NAMES = arrayOf("family", "energy", "scent")
 
 @Composable
 fun MainScreen(frame: Frame, onNavigate: (Screen) -> Unit) {
@@ -105,6 +105,7 @@ private fun compact(v: Float): String = when {
 
 @Composable
 private fun TopBar(frame: Frame, onNavigate: (Screen) -> Unit) {
+    val s = frame.settings
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -118,21 +119,33 @@ private fun TopBar(frame: Frame, onNavigate: (Screen) -> Unit) {
             Chip(text = "Stats") { onNavigate(Screen.STATS) }
             Chip(text = "Saves") { onNavigate(Screen.SAVES) }
             Chip(text = "New") { onNavigate(Screen.NEW) }
-            val byFamily = frame.colorMode == Engine.COLOR_FAMILY
-            Chip(text = if (byFamily) "Colour: family" else "Colour: energy") {
-                Sim.engine.setColorMode(if (byFamily) Engine.COLOR_ENERGY else Engine.COLOR_FAMILY)
+            if (!s.wild) {
+                Chip(text = "Release", enabled = frame.hasParents) { onNavigate(Screen.RELEASE) }
+            }
+            // Scent colouring exists only where bots have a scent.
+            val modes = if (s.social) 3 else 2
+            val mode = frame.colorMode.coerceIn(0, modes - 1)
+            Chip(text = "Colour: " + COLOR_MODE_NAMES[mode]) {
+                Sim.engine.setColorMode((mode + 1) % modes)
+            }
+            if (s.social) {
+                Chip(text = "Marks", selected = frame.showMarks) {
+                    Sim.engine.setShowMarks(!frame.showMarks)
+                }
             }
         }
         Spacer(Modifier.height(4.dp))
-        val s = frame.settings
-        val life = if (frame.generation > 0) String.format("%.0f", frame.lastAvgLifespan) else "\u2013"
         val rate = if (frame.running) "  \u00B7  " + compact(frame.ticksPerSecond) + " ticks/s" else ""
-        Text(
-            text = "Gen ${frame.generation}  \u00B7  tick ${frame.tick}  \u00B7  alive ${frame.alive}/${s.population}" +
-                "  \u00B7  last avg life $life$rate",
-            color = Ink,
-            fontSize = 13.sp,
-        )
+        val status = if (s.wild) {
+            val life = if (frame.generation > 0) String.format("%.0f", frame.lastAvgLifespan) else "\u2013"
+            "Wild  \u00B7  period ${frame.generation}  \u00B7  tick ${frame.tick}  \u00B7  alive ${frame.alive}" +
+                "  \u00B7  avg age at death $life$rate"
+        } else {
+            val life = if (frame.generation > 0) String.format("%.0f", frame.lastAvgLifespan) else "\u2013"
+            "Gen ${frame.generation}  \u00B7  tick ${frame.tick}  \u00B7  alive ${frame.alive}/${s.population}" +
+                "  \u00B7  last avg life $life$rate"
+        }
+        Text(text = status, color = Ink, fontSize = 13.sp)
     }
 }
 
@@ -202,14 +215,19 @@ private fun InfoPanel(
 }
 
 @Composable
+private fun Swatch(color: Int) {
+    Box(
+        modifier = Modifier
+            .size(16.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color(color))
+    )
+}
+
+@Composable
 private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .size(16.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(Color(Engine.familyColor(bot.family)))
-        )
+        Swatch(Engine.familyColor(bot.family))
         Spacer(Modifier.width(8.dp))
         val origin = Bot.ORIGIN_NAMES[bot.origin.coerceIn(0, Bot.ORIGIN_NAMES.size - 1)]
         val family = if (bot.family >= 0) "family ${bot.family + 1}" else "no family"
@@ -220,16 +238,33 @@ private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (B
             fontWeight = FontWeight.SemiBold,
         )
     }
+    if (bot.social) {
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Swatch(Engine.scentColor(bot.scent))
+            Spacer(Modifier.width(8.dp))
+            Text(text = "Scent ${bot.scent + 1}", color = Ink, fontSize = 13.sp)
+        }
+    }
     Spacer(Modifier.height(4.dp))
+    val age = if (bot.maxAge > 0) "${bot.age} of ${bot.maxAge}" else bot.age.toString()
     Text(
-        text = "Energy ${bot.energy}  \u00B7  age ${bot.age}  \u00B7  food ${bot.foodEaten}  \u00B7  poison ${bot.poisonEaten}",
+        text = "Energy ${bot.energy} of ${bot.energyCap}  \u00B7  age $age  \u00B7  food ${bot.foodEaten}" +
+            "  \u00B7  poison ${bot.poisonEaten}",
         color = Ink,
         fontSize = 13.sp,
     )
-    val rule = bot.state * Genome.PERCEPTS + bot.percept
-    val nextText = if (bot.alive && rule < bot.actions.size) {
+    if (frame.settings.wild) {
+        Text(
+            text = "Children ${bot.children}  \u00B7  ${bot.depth} ancestors back to a founder",
+            color = Ink,
+            fontSize = 13.sp,
+        )
+    }
+    val rule = bot.state * bot.percepts + bot.percept
+    val nextText = if (bot.alive && rule >= 0 && rule < bot.actions.size) {
         val a = bot.actions[rule].toInt().coerceIn(0, Genome.ACTION_NAMES.size - 1)
-        "sees ${Genome.perceptName(bot.percept)} \u2192 ${Genome.ACTION_NAMES[a]}, then S${bot.next[rule]}"
+        "sees ${Genome.perceptName(bot.social, bot.percept)} \u2192 ${Genome.ACTION_NAMES[a]}"
     } else {
         "\u2013"
     }
@@ -252,10 +287,39 @@ private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (B
             Sim.engine.clearSelection()
         }
     }
+
+    if (bot.social && bot.traits.size >= Genome.TRAITS) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Abilities (points). Blue: this bot. Grey outline: average of all living bots.",
+            color = Ink2,
+            fontSize = 12.sp,
+        )
+        val own = FloatArray(Genome.TRAITS) { bot.traits[it].toFloat() }
+        Radar(
+            values = own,
+            labels = Genome.TRAIT_SHORT,
+            max = Genome.TRAIT_MAX.toFloat(),
+            reference = if (frame.avgTraits.size >= Genome.TRAITS) frame.avgTraits else null,
+            modifier = Modifier.fillMaxWidth().height(210.dp),
+        )
+        Text(
+            text = "Sees ${bot.vision} cells ahead  \u00B7  uses ${bot.usableStates} of ${bot.states} states" +
+                "  \u00B7  marks left ${bot.marks}  \u00B7  turns saved by warmth ${bot.warmSaved}",
+            color = Ink2,
+            fontSize = 12.sp,
+        )
+    }
+
     Spacer(Modifier.height(8.dp))
+    val letters = if (bot.social) {
+        "M move, L/R turn, E eat, S step leaving a scent mark, B reproduce."
+    } else {
+        "M move, L/R turn, E eat."
+    }
     Text(
-        text = "Genome: rows are what the bot sees (kind and distance), columns are its states. " +
-            "Each cell is the action and the next state. M move, L/R turn, E eat. " +
+        text = "Genome: rows are what the bot sees, columns are its states. " +
+            "Each cell is the action and the next state. $letters " +
             "Filled: rule used last. Outlined: rule that fires next. Dim: never used.",
         color = Ink2,
         fontSize = 12.sp,
@@ -271,6 +335,8 @@ private val ActionColors = intArrayOf(
     0xFF7CC4FF.toInt(), // turn left
     0xFF7CC4FF.toInt(), // turn right
     0xFFF2CC60.toInt(), // eat
+    0xFFD2A8FF.toInt(), // step and mark
+    0xFF7EE787.toInt(), // reproduce
 )
 private const val DimText = 0xFF4B5560.toInt()
 private const val LabelText = 0xFF9BA4AE.toInt()
@@ -281,8 +347,8 @@ private const val BrightText = 0xFFE6EDF3.toInt()
 private fun GenomeTable(bot: BotInfo) {
     val cellW = 36.dp
     val cellH = 22.dp
-    val labelW = 68.dp
-    val rows = Genome.PERCEPTS
+    val labelW = if (bot.social) 96.dp else 68.dp
+    val rows = bot.percepts
     val paint = remember { Paint().apply { isAntiAlias = true } }
 
     Canvas(modifier = Modifier.size(width = labelW + cellW * bot.states, height = cellH * (rows + 1))) {
@@ -294,9 +360,9 @@ private fun GenomeTable(bot: BotInfo) {
         paint.textSize = textSize
 
         // Highlights first, text on top.
-        if (bot.lastRule >= 0) {
-            val st = bot.lastRule / Genome.PERCEPTS
-            val p = bot.lastRule % Genome.PERCEPTS
+        if (bot.lastRule >= 0 && rows > 0) {
+            val st = bot.lastRule / rows
+            val p = bot.lastRule % rows
             drawRect(
                 color = Accent.copy(alpha = 0.55f),
                 topLeft = Offset(lw + st * cw, (p + 1) * ch),
@@ -316,7 +382,9 @@ private fun GenomeTable(bot: BotInfo) {
             val native = canvas.nativeCanvas
             paint.textAlign = Paint.Align.CENTER
             for (st in 0 until bot.states) {
-                paint.color = if (st == bot.state) BrightText else LabelText
+                // States beyond what the bot's mind allows are never entered.
+                val usable = st < bot.usableStates
+                paint.color = if (!usable) DimText else if (st == bot.state) BrightText else LabelText
                 paint.isFakeBoldText = st == bot.state
                 native.drawText("S$st", lw + st * cw + cw / 2f, baseline, paint)
             }
@@ -325,11 +393,11 @@ private fun GenomeTable(bot: BotInfo) {
                 paint.textAlign = Paint.Align.LEFT
                 paint.color = if (p == bot.percept && bot.alive) BrightText else LabelText
                 paint.isFakeBoldText = p == bot.percept && bot.alive
-                native.drawText(Genome.perceptName(p), 0f, y, paint)
+                native.drawText(Genome.perceptName(bot.social, p), 0f, y, paint)
                 paint.textAlign = Paint.Align.CENTER
                 paint.isFakeBoldText = false
                 for (st in 0 until bot.states) {
-                    val rule = st * Genome.PERCEPTS + p
+                    val rule = st * rows + p
                     if (rule >= bot.actions.size) continue
                     val a = bot.actions[rule].toInt().coerceIn(0, Genome.ACTION_SYMBOLS.size - 1)
                     val used = rule < bot.usage.size && bot.usage[rule] > 0

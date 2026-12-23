@@ -30,6 +30,10 @@ class Genome(
     val actions: Int get() = if (social) SOCIAL_ACTIONS else CLASSIC_ACTIONS
     val size: Int get() = states * percepts
 
+    /** States the automaton may actually use; in the social layout the mind ability limits them. */
+    val usableStates: Int
+        get() = if (social) minOf(states, 2 + 2 * traits[T_MIND]) else states
+
     fun copy(): Genome = Genome(states, social, action.copyOf(), next.copyOf(), traits.copyOf(), scent)
 
     /** Rewrites one random rule. */
@@ -186,15 +190,26 @@ class Genome(
         const val SOCIAL_ACTIONS = 6
 
         // ---- abilities
-        const val T_SPEED = 0
-        const val T_VISION = 1
-        const val T_RESIST = 2
-        const val T_PHEROMONE = 3
+        /** Sight reaches 1 + points cells. */
+        const val T_VISION = 0
+        /** Each point removes 16 % of poison damage. */
+        const val T_RESIST = 1
+        /** How long the bot's scent marks last. */
+        const val T_PHEROMONE = 2
+        /** Marks are smelled 1 + points cells ahead. */
+        const val T_SMELL = 3
+        /** Strength of herd warmth next to own bots. */
         const val T_SOCIAL = 4
-        const val TRAITS = 5
+        /** Usable internal states: 2 + 2 * points. */
+        const val T_MIND = 5
+        /** Energy the bot can store: 50 % of the maximum plus 10 % per point. */
+        const val T_RESERVE = 6
+        const val TRAITS = 7
         const val TRAIT_MAX = 5
-        val TRAIT_NAMES = arrayOf("speed", "vision", "poison resistance", "pheromone", "sociality")
-        val TRAIT_SHORT = arrayOf("Speed", "Vision", "Resist", "Scent", "Social")
+        val TRAIT_NAMES = arrayOf(
+            "vision", "poison resistance", "pheromone", "smell", "sociality", "mind", "reserve",
+        )
+        val TRAIT_SHORT = arrayOf("Vision", "Resist", "Scent", "Smell", "Social", "Mind", "Reserve")
 
         private const val HEX = "0123456789abcdef"
 

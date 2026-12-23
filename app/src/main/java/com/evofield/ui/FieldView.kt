@@ -229,7 +229,7 @@ fun FieldView(
                 // Cells the bot is looking at.
                 var rx = bot.x
                 var ry = bot.y
-                for (d in 1..frame.settings.vision) {
+                for (d in 1..bot.vision) {
                     rx = Math.floorMod(rx + World.DX[bot.dir], worldW)
                     ry = Math.floorMod(ry + World.DY[bot.dir], worldH)
                     drawRect(

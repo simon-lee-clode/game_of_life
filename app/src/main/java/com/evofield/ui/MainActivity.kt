@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-enum class Screen { MAIN, STATS, NEW, SAVES }
+enum class Screen { MAIN, STATS, NEW, RELEASE, SAVES }
 
 @Composable
 fun AppRoot() {
@@ -77,7 +77,8 @@ fun AppRoot() {
                 when (screen) {
                     Screen.MAIN -> MainScreen(frame = frame, onNavigate = { screen = it })
                     Screen.STATS -> StatsScreen(frame = frame, onBack = { screen = Screen.MAIN })
-                    Screen.NEW -> NewWorldScreen(frame = frame, onBack = { screen = Screen.MAIN })
+                    Screen.NEW -> NewWorldScreen(frame = frame, release = false, onBack = { screen = Screen.MAIN })
+                    Screen.RELEASE -> NewWorldScreen(frame = frame, release = true, onBack = { screen = Screen.MAIN })
                     Screen.SAVES -> SavesScreen(frame = frame, onBack = { screen = Screen.MAIN })
                 }
             }

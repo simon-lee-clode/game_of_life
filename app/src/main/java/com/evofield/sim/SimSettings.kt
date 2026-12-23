@@ -45,15 +45,15 @@ data class SimSettings(
      */
     val social: Boolean = false,
     /** Ability points every bot has to distribute. */
-    val traitBudget: Int = 10,
+    val traitBudget: Int = 14,
     /** Number of different scent tags. */
     val scents: Int = 8,
     /** How long a scent mark lasts, in ticks per point of the pheromone ability. */
     val markTicks: Int = 40,
     /** Chance in % to skip the energy cost of a tick, per own neighbour and per point of sociality. */
-    val warmthPct: Int = 4,
+    val warmthPct: Int = 10,
     /** Upper limit of that chance, %. */
-    val warmthCapPct: Int = 50,
+    val warmthCapPct: Int = 70,
     /** Chance in % that a mutant also moves one ability point. */
     val traitMutationPct: Int = 30,
     /** Chance in % that a mutant also gets a new random scent. */
@@ -63,21 +63,22 @@ data class SimSettings(
     val familyRadius: Int = 3,
     /** The mark action also steps forward, leaving the mark on the cell just left. */
     val trailMark: Boolean = true,
-    /** Energy an extra action from the speed ability costs. */
-    val speedCost: Int = 1,
     /**
      * Wild mode: no generations. Bots reproduce on their own, die of hunger or old age,
      * and the food supply limits their number. Always uses the social layout.
      */
     val wild: Boolean = false,
-    /** Least energy needed to reproduce by choice. Reaching the maximum energy forces a division. */
-    val reproduceEnergy: Int = 60,
+    /**
+     * Energy needed to reproduce by choice, as % of what the bot can hold.
+     * Filling up completely forces a division.
+     */
+    val reproducePct: Int = 60,
     /** Share of the parent's energy passed to the child, %. */
     val childEnergyPct: Int = 50,
     /** Chance that a child is born with mutations, %. */
     val birthMutationPct: Int = 25,
     /** Typical age at which a bot dies, ticks; each bot gets its own value within the spread. */
-    val maxAge: Int = 1500,
+    val maxAge: Int = 400,
     val ageSpreadPct: Int = 30,
     /** New bots are added while fewer than this are alive. */
     val minPopulation: Int = 20,
@@ -89,6 +90,12 @@ data class SimSettings(
     val poisonCapPct: Float = 4f,
     /** Length of one statistics period in the wild mode, ticks. */
     val epochTicks: Int = 500,
+    /** Most children one crossing can give; the actual number is random from 1 to this. */
+    val litterMax: Int = 3,
+    /** Patches drift one cell every this many ticks; 0 keeps them in place. */
+    val oasisMoveTicks: Int = 0,
+    /** A patch dries out after about this many ticks and a new one appears elsewhere; 0 = never. */
+    val oasisLifeTicks: Int = 0,
 ) {
     val mutantPct: Int get() = 100 - clonePct - crossPct
 
@@ -132,9 +139,8 @@ data class SimSettings(
             traitMutationPct = traitMutationPct.coerceIn(0, 100),
             scentMutationPct = scentMutationPct.coerceIn(0, 100),
             familyRadius = familyRadius.coerceIn(1, 100),
-            speedCost = speedCost.coerceIn(0, 10),
             social = social || wild,
-            reproduceEnergy = reproduceEnergy.coerceIn(2, maxE),
+            reproducePct = reproducePct.coerceIn(5, 100),
             childEnergyPct = childEnergyPct.coerceIn(5, 95),
             birthMutationPct = birthMutationPct.coerceIn(0, 100),
             maxAge = maxAge.coerceIn(10, 10000000),
@@ -144,6 +150,9 @@ data class SimSettings(
             foodCapPct = foodCapPct.coerceIn(0.1f, 60f),
             poisonCapPct = poisonCapPct.coerceIn(0f, 40f),
             epochTicks = epochTicks.coerceIn(50, 1000000),
+            litterMax = litterMax.coerceIn(1, 4),
+            oasisMoveTicks = oasisMoveTicks.coerceIn(0, 1000000),
+            oasisLifeTicks = oasisLifeTicks.coerceIn(0, 100000000),
         )
     }
 
@@ -183,9 +192,8 @@ data class SimSettings(
         "familySpawn" to familySpawn,
         "familyRadius" to familyRadius,
         "trailMark" to trailMark,
-        "speedCost" to speedCost,
         "wild" to wild,
-        "reproduceEnergy" to reproduceEnergy,
+        "reproducePct" to reproducePct,
         "childEnergyPct" to childEnergyPct,
         "birthMutationPct" to birthMutationPct,
         "maxAge" to maxAge,
@@ -196,6 +204,9 @@ data class SimSettings(
         "foodCapPct" to foodCapPct,
         "poisonCapPct" to poisonCapPct,
         "epochTicks" to epochTicks,
+        "litterMax" to litterMax,
+        "oasisMoveTicks" to oasisMoveTicks,
+        "oasisLifeTicks" to oasisLifeTicks,
     )
 
     companion object {
@@ -237,9 +248,8 @@ data class SimSettings(
                 familySpawn = o.bool("familySpawn", d.familySpawn),
                 familyRadius = o.int("familyRadius", d.familyRadius),
                 trailMark = o.bool("trailMark", d.trailMark),
-                speedCost = o.int("speedCost", d.speedCost),
                 wild = o.bool("wild", d.wild),
-                reproduceEnergy = o.int("reproduceEnergy", d.reproduceEnergy),
+                reproducePct = o.int("reproducePct", d.reproducePct),
                 childEnergyPct = o.int("childEnergyPct", d.childEnergyPct),
                 birthMutationPct = o.int("birthMutationPct", d.birthMutationPct),
                 maxAge = o.int("maxAge", d.maxAge),
@@ -250,6 +260,9 @@ data class SimSettings(
                 foodCapPct = o.float("foodCapPct", d.foodCapPct),
                 poisonCapPct = o.float("poisonCapPct", d.poisonCapPct),
                 epochTicks = o.int("epochTicks", d.epochTicks),
+                litterMax = o.int("litterMax", d.litterMax),
+                oasisMoveTicks = o.int("oasisMoveTicks", d.oasisMoveTicks),
+                oasisLifeTicks = o.int("oasisLifeTicks", d.oasisLifeTicks),
             ).sanitized()
         }
     }

@@ -31,70 +31,187 @@ import com.evofield.engine.Frame
 import com.evofield.sim.JsonObj
 import com.evofield.sim.SimSettings
 
-private class Param(val key: String, val label: String, val decimal: Boolean = false)
+// Which modes a parameter belongs to.
+private const val CLASSIC = 1
+private const val SOCIAL = 2
+private const val WILD = 4
+private const val ARENA = CLASSIC or SOCIAL
+private const val ALL = CLASSIC or SOCIAL or WILD
 
-private val PARAM_GROUPS: List<Pair<String, List<Param>>> = listOf(
-    "Field" to listOf(
-        Param("width", "Width, cells (20\u20132000)"),
-        Param("height", "Height, cells (20\u20132000)"),
-        Param("wallPct", "Walls, % of cells", decimal = true),
+private const val MODE_CLASSIC = 0
+private const val MODE_SOCIAL = 1
+private const val MODE_WILD = 2
+private val MODE_MASKS = intArrayOf(CLASSIC, SOCIAL, WILD)
+private val MODE_NAMES = arrayOf("Classic arena", "Social arena", "Wild")
+private val MODE_NOTES = arrayOf(
+    "Generations: N bots start, the last K become parents. Plain bots: no abilities, no scent.",
+    "The same generations, but bots have ability genes, a scent, scent marks and herd warmth.",
+    "No generations. Bots reproduce on their own, die of hunger or old age, and the food " +
+        "supply limits their number.",
+)
+
+private class Param(val key: String, val label: String, val modes: Int = ALL, val decimal: Boolean = false)
+private class Toggle(val key: String, val label: String, val modes: Int = ALL)
+private class Group(val title: String, val toggles: List<Toggle>, val params: List<Param>)
+
+private val GROUPS: List<Group> = listOf(
+    Group(
+        "Field", emptyList(),
+        listOf(
+            Param("width", "Width, cells (20\u20132000)"),
+            Param("height", "Height, cells (20\u20132000)"),
+            Param("wallPct", "Walls, % of cells", decimal = true),
+        ),
     ),
-    "Population" to listOf(
-        Param("population", "Bots in each generation"),
-        Param("survivors", "Generation ends when this many are left"),
+    Group(
+        "Population", emptyList(),
+        listOf(
+            Param("population", "Bots in each generation", ARENA),
+            Param("survivors", "Generation ends when this many are left", ARENA),
+            Param("population", "Bots at the start", WILD),
+            Param("minPopulation", "Newcomers are added below this many", WILD),
+            Param("maxPopulation", "No births above this many", WILD),
+        ),
     ),
-    "Genome" to listOf(
-        Param("states", "Internal states (1\u201316)"),
-        Param("vision", "Vision, cells ahead (1\u20133)"),
+    Group(
+        "Genome", emptyList(),
+        listOf(
+            Param("states", "Internal states (1\u201316)"),
+            Param("vision", "Vision, cells ahead (1\u20133)", CLASSIC),
+        ),
     ),
-    "Energy" to listOf(
-        Param("startEnergy", "Energy at birth"),
-        Param("maxEnergy", "Maximum energy"),
-        Param("foodEnergy", "Energy from one food"),
-        Param("poisonDamage", "Energy lost to one poison"),
+    Group(
+        "Energy", emptyList(),
+        listOf(
+            Param("startEnergy", "Energy at the start"),
+            Param("maxEnergy", "Maximum energy"),
+            Param("foodEnergy", "Energy from one food"),
+            Param("poisonDamage", "Energy lost to one poison"),
+        ),
     ),
-    "Food and poison" to listOf(
-        Param("initialFoodPct", "Food at start, % of cells", decimal = true),
-        Param("initialPoisonPct", "Poison at start, % of cells", decimal = true),
-        Param("foodPerTick", "Food appearing per tick at start", decimal = true),
-        Param("foodHalfLife", "Ticks until that rate halves (0 = never)"),
-        Param("poisonRatio", "Poison per food appearing", decimal = true),
+    Group(
+        "Food and poison", emptyList(),
+        listOf(
+            Param("initialFoodPct", "Food at start, % of cells", decimal = true),
+            Param("initialPoisonPct", "Poison at start, % of cells", decimal = true),
+            Param("foodPerTick", "Food appearing per tick", decimal = true),
+            Param("foodHalfLife", "Ticks until that rate halves (0 = never)", ARENA),
+            Param("poisonRatio", "Poison per food appearing", decimal = true),
+            Param("foodCapPct", "No new food above this % of cells", WILD, decimal = true),
+            Param("poisonCapPct", "No new poison above this % of cells", WILD, decimal = true),
+        ),
     ),
-    "Patches" to listOf(
-        Param("patchCount", "Number of patches"),
-        Param("patchRadius", "Patch radius, cells"),
+    Group(
+        "Patches",
+        listOf(Toggle("patches", "Food and poison appear in patches")),
+        listOf(
+            Param("patchCount", "Number of patches"),
+            Param("patchRadius", "Patch radius, cells"),
+            Param("oasisMoveTicks", "Patches drift one cell every N ticks (0 = stay)"),
+            Param("oasisLifeTicks", "A patch dries out after about N ticks (0 = never)"),
+        ),
     ),
-    "Breeding" to listOf(
-        Param("clonePct", "Exact copies of parents, %"),
-        Param("crossPct", "Crossed from two parents, %"),
-        Param("mutationMax", "Rules changed in a mutant, up to"),
+    Group(
+        "Breeding", emptyList(),
+        listOf(
+            Param("clonePct", "Exact copies of parents, %", ARENA),
+            Param("crossPct", "Crossed from two parents, %", ARENA),
+            Param("mutationMax", "Rules changed by one mutation, up to"),
+        ),
     ),
-    "Other" to listOf(
-        Param("maxGenTicks", "Longest generation, ticks"),
-        Param("seed", "Random seed"),
+    Group(
+        "Reproduction",
+        listOf(Toggle("mateOwnOnly", "Cross only with bots of the same scent", WILD)),
+        listOf(
+            Param("reproducePct", "Energy needed to reproduce, % of capacity", WILD),
+            Param("childEnergyPct", "Share of energy given to children, %", WILD),
+            Param("litterMax", "Most children from one crossing (1\u20134)", WILD),
+            Param("birthMutationPct", "Chance a child is born mutated, %", WILD),
+            Param("maxAge", "Typical age of death, ticks", WILD),
+            Param("ageSpreadPct", "Spread of that age, \u00B1 %", WILD),
+        ),
+    ),
+    Group(
+        "Abilities and social life",
+        listOf(Toggle("familySpawn", "Children of one parent start side by side", SOCIAL or WILD)),
+        listOf(
+            Param("traitBudget", "Ability points per bot (7 abilities, 5 each at most)", SOCIAL or WILD),
+            Param("warmthPct", "Herd warmth: % chance of a free tick per own neighbour and point", SOCIAL or WILD),
+            Param("warmthCapPct", "Herd warmth: highest chance, %", SOCIAL or WILD),
+            Param("scents", "Number of different scents (1\u201316)", SOCIAL or WILD),
+            Param("markTicks", "Scent mark lasts N ticks per pheromone point", SOCIAL or WILD),
+            Param("traitMutationPct", "Chance a mutation moves an ability point, %", SOCIAL or WILD),
+            Param("scentMutationPct", "Chance a mutation changes the scent, %", SOCIAL or WILD),
+            Param("familyRadius", "How tightly a family starts, cells", SOCIAL or WILD),
+        ),
+    ),
+    Group(
+        "Other", emptyList(),
+        listOf(
+            Param("maxGenTicks", "Longest generation, ticks", ARENA),
+            Param("epochTicks", "Statistics period, ticks", WILD),
+            Param("seed", "Random seed"),
+        ),
     ),
 )
 
-private fun fillFrom(settings: SimSettings, into: MutableMap<String, String>) {
+private fun fillFrom(
+    settings: SimSettings,
+    values: MutableMap<String, String>,
+    flags: MutableMap<String, Boolean>,
+) {
     for ((key, value) in settings.toMap()) {
-        if (value is Boolean) continue
-        val text = if (value is Float) {
+        if (value is Boolean) {
+            flags[key] = value
+        } else if (value is Float) {
             // 6.0 reads better as 6.
-            if (value == Math.rint(value.toDouble()).toFloat()) value.toInt().toString() else value.toString()
+            values[key] = if (value == Math.rint(value.toDouble()).toFloat()) value.toInt().toString() else value.toString()
         } else {
-            value.toString()
+            values[key] = value.toString()
         }
-        into[key] = text
     }
 }
 
+/** Values that make sense to change together with the mode. */
+private fun applyModeDefaults(
+    target: Int,
+    values: MutableMap<String, String>,
+    flags: MutableMap<String, Boolean>,
+) {
+    if (target != MODE_CLASSIC) {
+        // More states than the classic default, so the mind ability has room to matter.
+        if ((values["states"] ?: "") == "8") values["states"] = "12"
+    }
+    if (target == MODE_WILD) {
+        flags["patches"] = true
+        flags["familySpawn"] = true
+    }
+}
+
+/**
+ * Parameters of a new world. With [release] the screen opens set up for letting
+ * the best bots of the current world out into the wild.
+ */
 @Composable
-fun NewWorldScreen(frame: Frame, onBack: () -> Unit) {
-    val values = remember { mutableStateMapOf<String, String>().also { fillFrom(frame.settings, it) } }
-    var patches by remember { mutableStateOf(frame.settings.patches) }
-    // -1 starts from random genomes, otherwise an index into the library.
-    var seedIndex by remember { mutableStateOf(-1) }
+fun NewWorldScreen(frame: Frame, release: Boolean, onBack: () -> Unit) {
+    val values = remember { mutableStateMapOf<String, String>() }
+    val flags = remember { mutableStateMapOf<String, Boolean>() }
+    val current = frame.settings
+    var mode by remember {
+        mutableStateOf(
+            if (release || current.wild) MODE_WILD else if (current.social) MODE_SOCIAL else MODE_CLASSIC
+        )
+    }
+    // -1 random genomes, -2 the best bots of the current world, otherwise an index into the library.
+    var seedIndex by remember { mutableStateOf(if (release) -2 else -1) }
     val library = Sim.library.value
+
+    // Fill the form once, when the screen opens.
+    remember {
+        fillFrom(current, values, flags)
+        if (release) applyModeDefaults(MODE_WILD, values, flags)
+        true
+    }
 
     fun build(): SimSettings {
         val map = HashMap<String, Any?>()
@@ -103,56 +220,92 @@ fun NewWorldScreen(frame: Frame, onBack: () -> Unit) {
             // Anything unreadable is left out, which falls back to the default value.
             map[key] = text.toLongOrNull() ?: text.toDoubleOrNull()
         }
-        map["patches"] = patches
+        for ((key, value) in flags) map[key] = value
+        map["social"] = mode != MODE_CLASSIC
+        map["wild"] = mode == MODE_WILD
         return SimSettings.fromJson(JsonObj(map))
     }
+
+    val mask = MODE_MASKS[mode]
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
     ) {
-        ScreenHeader(title = "New simulation", onBack = onBack)
+        ScreenHeader(title = if (release) "Release into the wild" else "New simulation", onBack = onBack)
         Column(modifier = Modifier.padding(horizontal = 12.dp)) {
             Text(
-                text = "Starting replaces the current world. Save it first if you want to return to it. " +
-                    "Values out of range are corrected automatically.",
+                text = if (release) {
+                    "The best bots of the current world found a new one. The current world is saved " +
+                        "first, so you can come back to it. Values out of range are corrected automatically."
+                } else {
+                    "Starting replaces the current world. Save it first if you want to return to it. " +
+                        "Values out of range are corrected automatically."
+                },
                 color = Ink2,
                 fontSize = 13.sp,
             )
 
-            SectionTitle("First generation")
+            SectionTitle("Mode")
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Chip(text = "Random genomes", selected = seedIndex < 0) { seedIndex = -1 }
+                for (i in MODE_NAMES.indices) {
+                    Chip(text = MODE_NAMES[i], selected = mode == i) {
+                        mode = i
+                        applyModeDefaults(i, values, flags)
+                    }
+                }
+            }
+            Text(
+                text = MODE_NOTES[mode],
+                color = Ink2,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+
+            SectionTitle("First bots")
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Chip(text = "Random genomes", selected = seedIndex == -1) { seedIndex = -1 }
+                Chip(text = "Best of current world", selected = seedIndex == -2, enabled = frame.hasParents) {
+                    seedIndex = -2
+                }
                 for (i in library.indices) {
                     Chip(text = library[i].name, selected = seedIndex == i) { seedIndex = i }
                 }
             }
-            if (seedIndex >= 0 && seedIndex < library.size) {
-                val set = library[seedIndex]
+            if (seedIndex != -1) {
                 Text(
-                    text = "Bred from ${set.genomes.size} saved genome(s) with ${set.states} states; " +
-                        "the number of states below is taken from them.",
+                    text = "The number of states is taken from these genomes. Plain genomes get equal " +
+                        "ability points when they enter a social or wild world.",
                     color = Ink2,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
 
-            for ((title, params) in PARAM_GROUPS) {
-                SectionTitle(title)
-                if (title == "Patches") {
+            for (group in GROUPS) {
+                val toggles = group.toggles.filter { (it.modes and mask) != 0 }
+                val params = group.params.filter { (it.modes and mask) != 0 }
+                if (toggles.isEmpty() && params.isEmpty()) continue
+                SectionTitle(group.title)
+                for (toggle in toggles) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "Food and poison appear in patches",
+                            text = toggle.label,
                             color = Ink,
                             fontSize = 14.sp,
                             modifier = Modifier.weight(1f),
                         )
-                        Switch(checked = patches, onCheckedChange = { patches = it })
+                        Switch(
+                            checked = flags[toggle.key] == true,
+                            onCheckedChange = { flags[toggle.key] = it },
+                        )
                     }
                 }
                 for (param in params) {
@@ -169,7 +322,7 @@ fun NewWorldScreen(frame: Frame, onBack: () -> Unit) {
                             .padding(vertical = 3.dp),
                     )
                 }
-                if (title == "Breeding") {
+                if (group.title == "Breeding" && mode != MODE_WILD) {
                     val clone = values["clonePct"]?.trim()?.toIntOrNull() ?: 0
                     val cross = values["crossPct"]?.trim()?.toIntOrNull() ?: 0
                     Text(
@@ -183,18 +336,24 @@ fun NewWorldScreen(frame: Frame, onBack: () -> Unit) {
 
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Chip(text = "Start new simulation", selected = true) {
+                Chip(text = if (seedIndex == -2) "Release" else "Start new simulation", selected = true) {
                     val settings = build()
-                    val seed = if (seedIndex >= 0 && seedIndex < library.size) library[seedIndex].genomes else null
-                    Sim.engine.newWorld(settings, seed)
-                    Sim.message.value = "New world ${settings.width}\u00D7${settings.height}, " +
+                    if (seedIndex == -2) {
+                        // Keep the world the bots come from, then move its best into the new one.
+                        Sim.saveWorld("before release gen ${frame.generation}")
+                        Sim.engine.release(settings)
+                    } else {
+                        val seed = if (seedIndex >= 0 && seedIndex < library.size) library[seedIndex].genomes else null
+                        Sim.engine.newWorld(settings, seed)
+                    }
+                    Sim.message.value = MODE_NAMES[mode] + ": ${settings.width}\u00D7${settings.height}, " +
                         "${settings.population} bots"
                     onBack()
                 }
                 Spacer(Modifier.width(8.dp))
                 Chip(text = "Defaults") {
-                    fillFrom(SimSettings(), values)
-                    patches = false
+                    fillFrom(SimSettings(), values, flags)
+                    applyModeDefaults(mode, values, flags)
                 }
             }
             Spacer(Modifier.height(24.dp))
