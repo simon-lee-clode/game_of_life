@@ -45,7 +45,7 @@ private val MODE_MASKS = intArrayOf(CLASSIC, SOCIAL, WILD)
 private val MODE_NAMES = arrayOf("Classic arena", "Social arena", "Wild")
 private val MODE_NOTES = arrayOf(
     "Generations: N bots start, the last K become parents. Plain bots: no abilities, no scent.",
-    "The same generations, but bots have ability genes, a scent, scent marks and herd warmth.",
+    "The same generations, but bots have ability genes, a scent and a herd; a climate is optional.",
     "No generations. Bots reproduce on their own, die of hunger or old age, and the food " +
         "supply limits their number.",
 )
@@ -132,14 +132,31 @@ private val GROUPS: List<Group> = listOf(
         ),
     ),
     Group(
+        "Climate",
+        listOf(Toggle("climate", "Hot at the top, mild band, cold at the bottom", SOCIAL or WILD)),
+        listOf(
+            Param("mildBandPct", "Mild band, % of the field height", SOCIAL or WILD),
+            Param("seasonTicks", "Length of a year, ticks (0 = no seasons)", SOCIAL or WILD),
+            Param("seasonShiftPct", "Seasons move the band by \u00B1 % of the height", SOCIAL or WILD),
+            Param("climateCostPct", "Extra cost of a tick at full discomfort, hundredths of energy", SOCIAL or WILD),
+            Param("rotTicks", "Food in full heat rots after about N ticks (0 = never)", SOCIAL or WILD),
+            Param("foodClimatePct", "Portions are this much bigger in full cold, %", SOCIAL or WILD),
+            Param("herdPct", "Herd: % off tick cost and poison per own neighbour and point", SOCIAL or WILD),
+        ),
+    ),
+    Group(
         "Abilities and social life",
-        listOf(Toggle("familySpawn", "Children of one parent start side by side", SOCIAL or WILD)),
+        listOf(
+            Toggle("familySpawn", "Children of one parent start side by side", SOCIAL or WILD),
+            Toggle("marks", "Scent marks (only without a climate)", SOCIAL or WILD),
+        ),
         listOf(
             Param("traitBudget", "Ability points per bot (7 abilities, 5 each at most)", SOCIAL or WILD),
-            Param("warmthPct", "Herd warmth: % chance of a free tick per own neighbour and point", SOCIAL or WILD),
-            Param("warmthCapPct", "Herd warmth: highest chance, %", SOCIAL or WILD),
+            Param("speedCostPct", "Second action from speed costs, hundredths of energy", SOCIAL or WILD),
+            Param("warmthPct", "Without a climate: % chance of a free tick per own neighbour and point", SOCIAL or WILD),
+            Param("warmthCapPct", "Without a climate: highest such chance, %", SOCIAL or WILD),
             Param("scents", "Number of different scents (1\u201316)", SOCIAL or WILD),
-            Param("markTicks", "Scent mark lasts N ticks per pheromone point", SOCIAL or WILD),
+            Param("markTicks", "A scent mark lasts N ticks", SOCIAL or WILD),
             Param("traitMutationPct", "Chance a mutation moves an ability point, %", SOCIAL or WILD),
             Param("scentMutationPct", "Chance a mutation changes the scent, %", SOCIAL or WILD),
             Param("familyRadius", "How tightly a family starts, cells", SOCIAL or WILD),
@@ -185,6 +202,12 @@ private fun applyModeDefaults(
     if (target == MODE_WILD) {
         flags["patches"] = true
         flags["familySpawn"] = true
+        flags["climate"] = true
+        // Three climate zones need room: a taller field with more patches and food,
+        // unless these values were already changed by hand.
+        if ((values["height"] ?: "") == "150") values["height"] = "300"
+        if ((values["patchCount"] ?: "") == "8") values["patchCount"] = "16"
+        if ((values["foodPerTick"] ?: "") == "8") values["foodPerTick"] = "16"
     }
 }
 

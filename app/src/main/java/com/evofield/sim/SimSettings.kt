@@ -92,6 +92,32 @@ data class SimSettings(
     val epochTicks: Int = 500,
     /** Most children one crossing can give; the actual number is random from 1 to this. */
     val litterMax: Int = 3,
+    /** Scent marks: the careful step leaves a mark others can smell. Not used together with a climate. */
+    val marks: Boolean = false,
+    /** Energy a second action from the speed ability costs, in hundredths, before the cold surcharge. */
+    val speedCostPct: Int = 60,
+    /**
+     * Climate: hot at the top, a mild band in the middle, cold at the bottom; the top and
+     * bottom edges become walls. Uses the social layout.
+     */
+    val climate: Boolean = false,
+    /** Height of the band with a constant mild temperature, % of the field height. */
+    val mildBandPct: Int = 30,
+    /** Length of a year in ticks; the whole temperature picture swings up and down. 0 = no seasons. */
+    val seasonTicks: Int = 500,
+    /** How far the seasons move the mild band, % of the field height each way. */
+    val seasonShiftPct: Int = 15,
+    /** Extra energy per tick at full discomfort, in hundredths. */
+    val climateCostPct: Int = 200,
+    /**
+     * Herd strength with a climate: % taken off the cost of a tick and off poison damage
+     * per own neighbour and per point of the herd ability (up to 70 %).
+     */
+    val herdPct: Int = 6,
+    /** Food in full heat rots into poison after about this many ticks; 0 = never. */
+    val rotTicks: Int = 300,
+    /** How much bigger a portion of food is in full cold, %. (Food is rarer there and more plentiful in the heat.) */
+    val foodClimatePct: Int = 50,
     /** Patches drift one cell every this many ticks; 0 keeps them in place. */
     val oasisMoveTicks: Int = 0,
     /** A patch dries out after about this many ticks and a new one appears elsewhere; 0 = never. */
@@ -139,7 +165,6 @@ data class SimSettings(
             traitMutationPct = traitMutationPct.coerceIn(0, 100),
             scentMutationPct = scentMutationPct.coerceIn(0, 100),
             familyRadius = familyRadius.coerceIn(1, 100),
-            social = social || wild,
             reproducePct = reproducePct.coerceIn(5, 100),
             childEnergyPct = childEnergyPct.coerceIn(5, 95),
             birthMutationPct = birthMutationPct.coerceIn(0, 100),
@@ -151,6 +176,15 @@ data class SimSettings(
             poisonCapPct = poisonCapPct.coerceIn(0f, 40f),
             epochTicks = epochTicks.coerceIn(50, 1000000),
             litterMax = litterMax.coerceIn(1, 4),
+            social = social || wild || climate,
+            speedCostPct = speedCostPct.coerceIn(0, 1000),
+            mildBandPct = mildBandPct.coerceIn(0, 90),
+            seasonTicks = seasonTicks.coerceIn(0, 10000000),
+            seasonShiftPct = seasonShiftPct.coerceIn(0, 45),
+            climateCostPct = climateCostPct.coerceIn(0, 2000),
+            rotTicks = rotTicks.coerceIn(0, 10000000),
+            foodClimatePct = foodClimatePct.coerceIn(0, 90),
+            herdPct = herdPct.coerceIn(0, 50),
             oasisMoveTicks = oasisMoveTicks.coerceIn(0, 1000000),
             oasisLifeTicks = oasisLifeTicks.coerceIn(0, 100000000),
         )
@@ -205,6 +239,16 @@ data class SimSettings(
         "poisonCapPct" to poisonCapPct,
         "epochTicks" to epochTicks,
         "litterMax" to litterMax,
+        "marks" to marks,
+        "speedCostPct" to speedCostPct,
+        "climate" to climate,
+        "mildBandPct" to mildBandPct,
+        "seasonTicks" to seasonTicks,
+        "seasonShiftPct" to seasonShiftPct,
+        "climateCostPct" to climateCostPct,
+        "rotTicks" to rotTicks,
+        "foodClimatePct" to foodClimatePct,
+        "herdPct" to herdPct,
         "oasisMoveTicks" to oasisMoveTicks,
         "oasisLifeTicks" to oasisLifeTicks,
     )
@@ -261,6 +305,16 @@ data class SimSettings(
                 poisonCapPct = o.float("poisonCapPct", d.poisonCapPct),
                 epochTicks = o.int("epochTicks", d.epochTicks),
                 litterMax = o.int("litterMax", d.litterMax),
+                marks = o.bool("marks", d.marks),
+                speedCostPct = o.int("speedCostPct", d.speedCostPct),
+                climate = o.bool("climate", d.climate),
+                mildBandPct = o.int("mildBandPct", d.mildBandPct),
+                seasonTicks = o.int("seasonTicks", d.seasonTicks),
+                seasonShiftPct = o.int("seasonShiftPct", d.seasonShiftPct),
+                climateCostPct = o.int("climateCostPct", d.climateCostPct),
+                rotTicks = o.int("rotTicks", d.rotTicks),
+                foodClimatePct = o.int("foodClimatePct", d.foodClimatePct),
+                herdPct = o.int("herdPct", d.herdPct),
                 oasisMoveTicks = o.int("oasisMoveTicks", d.oasisMoveTicks),
                 oasisLifeTicks = o.int("oasisLifeTicks", d.oasisLifeTicks),
             ).sanitized()

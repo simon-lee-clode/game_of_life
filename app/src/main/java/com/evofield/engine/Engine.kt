@@ -46,6 +46,13 @@ class BotInfo(
     val children: Int,
     val marks: Int,
     val warmSaved: Int,
+    /** Climate: temperature where the bot stands (-100 cold .. +100 hot) and how badly it suits it (0..100). */
+    val temperature: Int,
+    val discomfort: Int,
+    /** What the last tick cost, in hundredths of energy. */
+    val tickCost: Int,
+    /** Own neighbours on the last tick. */
+    val ownNeighbours: Int,
 )
 
 class Selection(val x: Int, val y: Int, val cell: Int, val bot: BotInfo?)
@@ -70,10 +77,17 @@ class Frame(
     val lastAvgLifespan: Float,
     val hasParents: Boolean,
     val showMarks: Boolean,
+    val showClimate: Boolean,
     /** Mean ability points of the living bots (social layout), else empty. */
     val avgTraits: FloatArray,
+    /** Climate: the same per zone (hot, mild, cold), and how many bots live in each. */
+    val zoneTraits: Array<FloatArray>,
+    val zonePop: IntArray,
     val selection: Selection?,
-    /** Bots inside the viewport when details are on: x, y, energy, dir for each. */
+    /**
+     * Bots inside the viewport when details are on, [BOT_STRIDE] numbers each:
+     * x, y, energy, packed (dir, scent shl 4, fur shl 8), energy capacity.
+     */
     val botData: IntArray,
 )
 
@@ -110,6 +124,7 @@ class Engine(initial: World) {
     private var speed = SPEED_X1
     private var colorMode = COLOR_FAMILY
     private var showMarks = false
+    private var showClimate = true
     private var pendingSteps = 0
     private var selectedBotId = -1
     private var selectedIndex = -1
@@ -172,6 +187,11 @@ class Engine(initial: World) {
 
     fun setShowMarks(value: Boolean) = post {
         showMarks = value
+        dirty = true
+    }
+
+    fun setShowClimate(value: Boolean) = post {
+        showClimate = value
         dirty = true
     }
 
@@ -379,6 +399,8 @@ class Engine(initial: World) {
             selection = Selection(selX, selY, w.cellAt(selX, selY), if (b != null) botInfo(w, b) else null)
         }
 
+        val zonePop = IntArray(3)
+        val zones = averageTraits(w, zonePop)
         val f = Frame(
             seq = ++seq,
             worldId = worldId,
@@ -394,7 +416,10 @@ class Engine(initial: World) {
             lastAvgLifespan = w.stats.avgLifespan.last(),
             hasParents = w.parents.isNotEmpty() || (w.wild && w.aliveCount > 0),
             showMarks = showMarks,
-            avgTraits = averageTraits(w),
+            showClimate = showClimate,
+            avgTraits = zones[3],
+            zoneTraits = arrayOf(zones[0], zones[1], zones[2]),
+            zonePop = zonePop,
             selection = selection,
             botData = collectBots(w),
         )
@@ -415,17 +440,30 @@ class Engine(initial: World) {
         return null
     }
 
-    private fun averageTraits(w: World): FloatArray {
-        if (!w.social) return EMPTY_FLOATS
-        val sum = FloatArray(Genome.TRAITS)
+    /**
+     * Mean ability points of the living bots: per climate zone in [0..2] and overall in [3].
+     * Fills [zonePop] with the number of bots per zone.
+     */
+    private fun averageTraits(w: World, zonePop: IntArray): Array<FloatArray> {
+        if (!w.social) return NO_TRAITS
+        val sums = Array(4) { FloatArray(Genome.TRAITS) }
         var n = 0
         for (b in w.bots) {
             if (!b.alive) continue
             n++
-            for (t in 0 until Genome.TRAITS) sum[t] += b.genome.traits[t]
+            val z = w.zoneOf(b.y)
+            zonePop[z]++
+            val traits = b.genome.traits
+            for (t in 0 until Genome.TRAITS) {
+                sums[z][t] += traits[t]
+                sums[3][t] += traits[t]
+            }
         }
-        if (n > 0) for (t in 0 until Genome.TRAITS) sum[t] /= n
-        return sum
+        for (t in 0 until Genome.TRAITS) {
+            if (n > 0) sums[3][t] /= n
+            for (z in 0 until 3) if (zonePop[z] > 0) sums[z][t] /= zonePop[z]
+        }
+        return sums
     }
 
     private fun botInfo(w: World, b: Bot): BotInfo = BotInfo(
@@ -459,6 +497,10 @@ class Engine(initial: World) {
         children = b.children,
         marks = b.marks,
         warmSaved = b.warmSaved,
+        temperature = if (w.climate) w.tempRow[b.y.coerceIn(0, w.h - 1)] else 0,
+        discomfort = w.discomfort(b, b.y),
+        tickCost = b.lastCost,
+        ownNeighbours = b.lastOwn,
     )
 
     private fun collectBots(w: World): IntArray {
@@ -469,14 +511,16 @@ class Engine(initial: World) {
             if (b.alive && b.x >= v.x0 && b.x <= v.x1 && b.y >= v.y0 && b.y <= v.y1) count++
         }
         if (count == 0 || count > MAX_DETAIL_BOTS) return EMPTY_INTS
-        val out = IntArray(count * 4)
+        val out = IntArray(count * BOT_STRIDE)
         var i = 0
         for (b in w.bots) {
             if (b.alive && b.x >= v.x0 && b.x <= v.x1 && b.y >= v.y0 && b.y <= v.y1) {
                 out[i++] = b.x
                 out[i++] = b.y
                 out[i++] = b.energy
-                out[i++] = b.dir
+                val fur = if (w.social) b.genome.traits[Genome.T_FUR].toInt() else 0
+                out[i++] = b.dir or (b.genome.scent shl 4) or (fur shl 8)
+                out[i++] = w.energyCap(b)
             }
         }
         return out
@@ -487,10 +531,23 @@ class Engine(initial: World) {
         if (back.size != n) back = IntArray(n)
         val px = back
         val cells = w.cells
-        for (i in 0 until n) {
-            px[i] = CELL_COLORS[cells[i].toInt()]
+        if (showClimate && w.climate) {
+            // Empty ground is tinted by the temperature of its row.
+            var i = 0
+            for (y in 0 until w.h) {
+                val ground = climateColor(w.tempRow[y])
+                for (x in 0 until w.w) {
+                    val c = cells[i].toInt()
+                    px[i] = if (c == World.CELL_EMPTY) ground else CELL_COLORS[c]
+                    i++
+                }
+            }
+        } else {
+            for (i in 0 until n) {
+                px[i] = CELL_COLORS[cells[i].toInt()]
+            }
         }
-        if (showMarks && w.social) {
+        if (showMarks && w.marksOn) {
             // Live scent marks tint the empty cells they lie on.
             val until = w.markUntil
             val scent = w.markScent
@@ -538,6 +595,10 @@ class Engine(initial: World) {
         private const val MAX_DETAIL_BOTS = 4000
         private val EMPTY_INTS = IntArray(0)
         private val EMPTY_FLOATS = FloatArray(0)
+        private val NO_TRAITS = Array(4) { EMPTY_FLOATS }
+
+        /** Numbers per bot in [Frame.botData]. */
+        const val BOT_STRIDE = 5
 
         const val COLOR_BACKGROUND = 0xFF0D1117.toInt()
         const val COLOR_FOOD = 0xFF238636.toInt()
@@ -554,6 +615,19 @@ class Engine(initial: World) {
             // Golden-angle hues, light and bright so bots stand out from food and poison.
             val hue = (i * 137.508f + 200f) % 360f
             hsv(hue, 0.45f + 0.15f * (i % 3), 1f)
+        }
+
+        /** Ground colour for a temperature: towards dark red in heat, towards dark blue in cold. */
+        fun climateColor(t: Int): Int {
+            val k = (if (t < 0) -t else t).coerceIn(0, 100) / 100f * 0.75f
+            // Background 0D1117 blended with 5C1F1B (heat) or 12365E (cold).
+            val tr = if (t > 0) 0x5C else 0x12
+            val tg = if (t > 0) 0x1F else 0x36
+            val tb = if (t > 0) 0x1B else 0x5E
+            val r = (0x0D + (tr - 0x0D) * k).toInt()
+            val g = (0x11 + (tg - 0x11) * k).toInt()
+            val b = (0x17 + (tb - 0x17) * k).toInt()
+            return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
         }
 
         /** One clearly different hue per scent tag. */

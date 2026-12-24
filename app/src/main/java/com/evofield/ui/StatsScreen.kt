@@ -137,6 +137,46 @@ fun StatsScreen(frame: Frame, onBack: () -> Unit) {
                 }
             }
 
+            if (frame.settings.climate && frame.zoneTraits.size >= 3 && frame.avgTraits.size >= Genome.TRAITS) {
+                val zoneNames = arrayOf("Hot zone", "Mild zone", "Cold zone")
+                for (z in 0 until 3) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ChartSurface)
+                            .padding(12.dp)
+                    ) {
+                        Text(
+                            text = zoneNames[z] + ": ${frame.zonePop[z]} bots",
+                            color = Color(ChartInk),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "blue: abilities of the bots living here now; grey: all bots",
+                            color = Color(ChartInk2),
+                            fontSize = 12.sp,
+                        )
+                        if (frame.zonePop[z] > 0 && frame.zoneTraits[z].size >= Genome.TRAITS) {
+                            Radar(
+                                values = frame.zoneTraits[z],
+                                labels = Genome.TRAIT_SHORT,
+                                max = Genome.TRAIT_MAX.toFloat(),
+                                reference = frame.avgTraits,
+                                modifier = Modifier.fillMaxWidth().height(210.dp),
+                            )
+                        } else {
+                            Text(text = "Nobody lives here now.", color = Color(ChartInk2), fontSize = 13.sp)
+                        }
+                    }
+                }
+                ChartCard("Bots in the hot zone", "living at the end of the $unit", stats.zonePop[0], count, 0, unit, compact = true)
+                ChartCard("Bots in the mild zone", "living at the end of the $unit", stats.zonePop[1], count, 0, unit, compact = true)
+                ChartCard("Bots in the cold zone", "living at the end of the $unit", stats.zonePop[2], count, 0, unit, compact = true)
+            }
+
             if (wild) {
                 ChartCard("Population", "bots alive at the end of the period", stats.population, count, 0, unit)
                 ChartCard("Age at death", "ticks, mean over bots that died in the period", stats.avgLifespan, count, 1, unit)
@@ -160,7 +200,9 @@ fun StatsScreen(frame: Frame, onBack: () -> Unit) {
                     ChartCard("Scent grouping", "how much more often a neighbour shares the scent than chance; 1 = no groups", stats.scentGrouping, count, 2, unit)
                 }
                 ChartCard("Time next to own", "share of life spent beside a bot of the same scent", stats.nearOwnShare, count, 2, unit)
-                ChartCard("Scent marks", if (wild) "left per bot in one period" else "left per bot", stats.marksPerBot, count, 1, unit)
+                if (frame.settings.marks && !frame.settings.climate) {
+                    ChartCard("Scent marks", if (wild) "left per bot in one period" else "left per bot", stats.marksPerBot, count, 1, unit)
+                }
                 SectionTitle("Abilities over time, average points")
                 for (t in 0 until Genome.TRAITS) {
                     ChartCard(Genome.TRAIT_SHORT[t], Genome.TRAIT_NAMES[t], stats.traitAvg[t], count, 2, unit, compact = true)

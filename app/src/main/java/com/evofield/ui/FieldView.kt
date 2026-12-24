@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.evofield.engine.Engine
 import com.evofield.engine.Frame
 import com.evofield.engine.Viewport
 import com.evofield.sim.World
@@ -62,6 +63,9 @@ private val GridColor = Color(0x22FFFFFF)
 private val SelectionColor = Color(0xFFFFFFFF)
 private val RayColor = Color(0x26FFFFFF)
 private val MarkColor = Color(0xFF0D1117)
+private val FurColor = Color(0xE6FFFFFF)
+private val BarTrack = Color(0x400D1117)
+private val LinkColor = Color(0xFFFFFFFF)
 
 /**
  * The field: one pixel per cell, scaled without smoothing. Pinch to zoom, drag to pan,
@@ -239,6 +243,27 @@ fun FieldView(
                     )
                 }
             }
+            if (bot != null && bot.alive && bot.social && detail) {
+                // Lines to the own neighbours the bot is drawing on.
+                val data = frame.botData
+                val stride = Engine.BOT_STRIDE
+                val from = Offset((bot.x + 0.5f - ox) * px, (bot.y + 0.5f - oy) * px)
+                var i = 0
+                while (i + stride <= data.size) {
+                    val dx = data[i] - bot.x
+                    val dy = data[i + 1] - bot.y
+                    val near = dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1 && (dx != 0 || dy != 0)
+                    if (near && ((data[i + 3] shr 4) and 15) == bot.scent) {
+                        drawLine(
+                            color = LinkColor,
+                            start = from,
+                            end = Offset((data[i] + 0.5f - ox) * px, (data[i + 1] + 0.5f - oy) * px),
+                            strokeWidth = max(2f, px * 0.09f),
+                        )
+                    }
+                    i += stride
+                }
+            }
             val pad = max(1.5f, px * 0.08f)
             drawRect(
                 color = SelectionColor,
@@ -252,21 +277,57 @@ fun FieldView(
             val data = frame.botData
             textPaint.textSize = px * 0.46f
             val baseline = px * 0.16f
+            val stride = Engine.BOT_STRIDE
             drawIntoCanvas { canvas ->
                 val native = canvas.nativeCanvas
                 var i = 0
-                while (i + 3 < data.size) {
-                    val cx = (data[i] + 0.5f - ox) * px
-                    val cy = (data[i + 1] + 0.5f - oy) * px
-                    val dir = data[i + 3] and 7
+                while (i + stride <= data.size) {
+                    val left = (data[i] - ox) * px
+                    val top = (data[i + 1] - oy) * px
+                    val cx = left + px / 2f
+                    val cy = top + px / 2f
+                    val packed = data[i + 3]
+                    val dir = packed and 7
+                    val fur = (packed shr 8) and 15
+                    val cap = data[i + 4]
+                    // Fur: a pale rim, thicker with every point.
+                    if (fur > 0) {
+                        val rim = px * 0.03f * fur
+                        drawRect(
+                            color = FurColor,
+                            topLeft = Offset(left + rim / 2f, top + rim / 2f),
+                            size = Size(px - rim, px - rim),
+                            style = Stroke(width = rim),
+                        )
+                    }
                     // A dot on the side the bot is facing.
                     drawCircle(
                         color = MarkColor,
                         radius = px * 0.07f,
                         center = Offset(cx + World.DX[dir] * px * 0.38f, cy + World.DY[dir] * px * 0.38f),
                     )
+                    // Energy as a share of what the bot can hold.
+                    if (cap > 0) {
+                        val share = (data[i + 2].toFloat() / cap).coerceIn(0f, 1f)
+                        val barLeft = left + px * 0.16f
+                        val barTop = top + px * 0.74f
+                        drawRect(BarTrack, Offset(barLeft, barTop), Size(px * 0.68f, px * 0.07f))
+                        drawRect(MarkColor, Offset(barLeft, barTop), Size(px * 0.68f * share, px * 0.07f))
+                    }
                     native.drawText(data[i + 2].toString(), cx, cy + baseline, textPaint)
-                    i += 4
+                    i += stride
+                }
+                val picked = frame.selection?.bot
+                if (picked != null && picked.alive && picked.social) {
+                    // What the last tick cost the selected bot, above its cell.
+                    textPaint.color = 0xFFFFFFFF.toInt()
+                    native.drawText(
+                        String.format("-%.2f", picked.tickCost / 100f),
+                        (picked.x + 0.5f - ox) * px,
+                        (picked.y - oy) * px - px * 0.12f,
+                        textPaint,
+                    )
+                    textPaint.color = 0xFF0D1117.toInt()
                 }
             }
         }

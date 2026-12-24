@@ -29,15 +29,36 @@ Classic layout:
 
 Social layout (social arena and wild):
 
-- **Sees** 18 views: nothing, own scent ahead, foreign scent ahead, and food, poison, wall,
-  own bot or foreign bot at three distance classes (next, near, far). "Own" means the same
-  scent gene.
-- **Extra actions:** step forward leaving a scent mark; reproduce (wild only).
-- **Abilities:** a fixed number of points spread over seven abilities, 0–5 each — vision
-  (sight range), poison resistance, pheromone (how long marks last), smell (how far marks are
-  sensed), sociality (herd warmth: a chance of a free tick per neighbour of the same scent),
-  mind (how many internal states the bot can use) and reserve (how much energy it can hold).
-  Mutation moves a point from one ability to another.
+- **Sees** 18 views: nothing, two "feel" views, and food, poison, wall, own bot or foreign bot
+  at three distance classes (next, near, far). "Own" means the same scent gene. With a climate
+  the two feel views are "milder ahead" and "harsher ahead"; without one, and with scent marks
+  switched on, they are "own scent" and "foreign scent".
+- **Extra actions:** careful step (only onto an empty cell); reproduce (wild only).
+- **Abilities:** a fixed number of points spread over seven abilities, 0–5 each. Mutation moves
+  a point from one ability to another.
+  - vision — sight range;
+  - poison resistance;
+  - fur — protects from cold, a burden in heat;
+  - speed — a second action on some ticks, paid for, dearer in the cold;
+  - herd — what own neighbours give: cheaper ticks, less poison damage, longer sight;
+  - mind — how many internal states the bot can use;
+  - fat — how much energy it can hold, plus a little insulation.
+
+## Climate
+
+Optional, for the social arena and the wild mode.
+
+- Hot at the top, a band of constant mild temperature in the middle, cold at the bottom.
+  The top and bottom edges are walls; left and right still wrap around.
+- Seasons move the whole picture up and down over a year.
+- A temperature that does not suit a bot makes every tick cost more.
+- Food is more plentiful in the heat but rots there, partly into poison; in the cold it is
+  rarer, comes in bigger portions and keeps.
+- On the field: ground tinted by temperature; zoomed in, a pale rim shows fur, a bar shows
+  energy against capacity, and the selected bot shows lines to its own neighbours and what
+  its last tick cost.
+- Statistics show a radar of abilities for each zone, so differences between the hot, mild
+  and cold populations are visible directly.
 
 ## Wild mode
 
@@ -47,12 +68,13 @@ Social layout (social arena and wild):
 - A bot that fills up with energy divides even without the action.
 - Statistics are collected per period of ticks instead of per generation.
 - Patches of food can drift and dry out ("moving oases").
+- With a climate a taller field (for example 150 × 300) leaves room for all three zones.
 
 ## App
 
 - Field with pinch zoom and pan; zoom in to see a grid, each bot's heading and energy.
 - Run / pause / single step, speeds from slow to 1, 10, 100, 1000 ticks per frame and "max".
-- Colour bots by family, energy or scent; show scent marks on the ground.
+- Colour bots by family, energy or scent; show the climate on the ground.
 - Tap a bot to see its state, its abilities on a radar chart and its whole rule table, follow
   it, or store its genome.
 - Statistics: lifespan, population, births, scents and their grouping, abilities over time;
@@ -82,3 +104,4 @@ and the saves are kept. The key is public and only suitable for personal install
 
 Running in the background, a voice signal, sharing energy, catching the best wild bots back
 into an arena with one tap, neural-network brains, editing the field by hand.
+Scent marks exist as a switch but no run so far has shown bots benefiting from them.

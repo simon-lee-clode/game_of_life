@@ -23,6 +23,13 @@ class Bot(val id: Int, val genome: Genome, val family: Int, val origin: Int) {
     val usage = IntArray(genome.size)
 
     // Social layout only.
+    /** Collects speed points; every 5 give a second action in the tick. */
+    var speedAcc = 0
+    /** Energy owed in hundredths; whole units are taken from the energy each tick. */
+    var costAcc = 0
+    /** What the last tick cost in hundredths of energy, and how many own neighbours the bot had. */
+    var lastCost = 100
+    var lastOwn = 0
     /** Scent marks left during this life. */
     var marks = 0
     /** Ticks whose energy cost was saved by standing next to own bots. */
@@ -113,7 +120,16 @@ class Stats {
     /** How much more often a neighbour shares the bot's scent than chance would give; 1 = no grouping. */
     val scentGrouping = Series()
 
+    /** Climate only: bots in the hot, mild and cold zones. */
+    val zonePop = Array(3) { Series() }
+
     val generations: Int get() = diversity.size
+
+    fun climateSeries(): List<Pair<String, Series>> = listOf(
+        Pair("popHot", zonePop[0]),
+        Pair("popMild", zonePop[1]),
+        Pair("popCold", zonePop[2]),
+    )
 
     fun wildSeries(): List<Pair<String, Series>> = listOf(
         Pair("population", population),
@@ -145,12 +161,17 @@ class World private constructor(val settings: SimSettings) {
     val h = settings.height
     val social = settings.social
     val wild = settings.wild
+    val climate = settings.climate
+    /** Scent marks are in use (never together with a climate, which needs the same two views). */
+    val marksOn = settings.social && settings.marks && !settings.climate
+    /** Temperature of every row, -100 (coldest) .. 0 (mild) .. +100 (hottest); empty without a climate. */
+    val tempRow = IntArray(if (climate) h else 0)
     val cells = ByteArray(w * h)
     private val botAt = IntArray(w * h)
 
     /** Scent marks (social layout): tag + 1 per cell, and the tick until which it lasts. */
-    val markScent = ByteArray(if (social) w * h else 0)
-    val markUntil = IntArray(if (social) w * h else 0)
+    val markScent = ByteArray(if (marksOn) w * h else 0)
+    val markUntil = IntArray(if (marksOn) w * h else 0)
 
     /** All bots of the current generation, dead ones included. */
     var bots = ArrayList<Bot>()
@@ -233,7 +254,7 @@ class World private constructor(val settings: SimSettings) {
 
     /** Scent tag of a live mark on the cell, or -1. */
     fun markAt(x: Int, y: Int): Int {
-        if (!social || x < 0 || y < 0 || x >= w || y >= h) return -1
+        if (!marksOn || x < 0 || y < 0 || x >= w || y >= h) return -1
         val i = y * w + x
         return if (markUntil[i] > tick) markScent[i].toInt() - 1 else -1
     }
@@ -243,13 +264,97 @@ class World private constructor(val settings: SimSettings) {
         if (social) settings.maxEnergy * (50 + 10 * b.genome.traits[Genome.T_RESERVE]) / 100
         else settings.maxEnergy
 
-    /** How far the bot sees, in cells. */
+    // ---------------------------------------------------------------- climate
+
+    /** Recomputes the temperature of every row for the current moment of the year. */
+    private fun updateClimate() {
+        val half = h / 2.0
+        val band = h * settings.mildBandPct / 200.0
+        val span = maxOf(1.0, half - band)
+        var shift = 0.0
+        if (settings.seasonTicks > 0) {
+            shift = h * settings.seasonShiftPct / 100.0 *
+                StrictMath.sin(2.0 * Math.PI * tick / settings.seasonTicks)
+        }
+        val centre = half + shift
+        for (y in 0 until h) {
+            val d = y + 0.5 - centre
+            val t = if (d < -band) 100.0 * (-band - d) / span else if (d > band) -100.0 * (d - band) / span else 0.0
+            tempRow[y] = t.toInt().coerceIn(-100, 100)
+        }
+    }
+
+    /** 0 hot, 1 mild, 2 cold; always 1 without a climate. */
+    fun zoneOf(y: Int): Int {
+        if (!climate) return 1
+        val t = tempRow[y.coerceIn(0, h - 1)]
+        return if (t > 15) 0 else if (t < -15) 2 else 1
+    }
+
+    /** % that own neighbours take off the cost of a tick and off poison damage. */
+    private fun herdShield(b: Bot, own: Int): Int =
+        if (climate) minOf(70, own * b.genome.traits[Genome.T_SOCIAL] * settings.herdPct) else 0
+
+    /** Extra cells of sight from own neighbours. */
+    private fun herdSight(b: Bot, own: Int): Int =
+        if (climate) minOf(2, own * b.genome.traits[Genome.T_SOCIAL] / 5) else 0
+
+    /**
+     * How badly the temperature of row [y] suits the bot, 0..100.
+     * Fur and a little fat protect from cold; in heat a bare bot is at ease
+     * and every point of fur makes it worse.
+     */
+    fun discomfort(b: Bot, y: Int): Int {
+        if (!climate) return 0
+        val t = tempRow[y.coerceIn(0, h - 1)]
+        val traits = b.genome.traits
+        if (t < 0) return maxOf(0, -t - traits[Genome.T_FUR] * 18 - traits[Genome.T_RESERVE] * 4)
+        return t * traits[Genome.T_FUR] * 20 / 100
+    }
+
+    private fun foodEnergyAt(y: Int): Int {
+        if (!climate) return settings.foodEnergy
+        // Portions grow towards the cold; in the heat they stay normal (there is more food, but it rots).
+        val t = tempRow[y.coerceIn(0, h - 1)]
+        if (t >= 0) return settings.foodEnergy
+        return settings.foodEnergy * (100 - t * settings.foodClimatePct / 100) / 100
+    }
+
+    /** Food in the heat rots, partly into poison; poison itself disappears with time everywhere. */
+    private fun rotStep() {
+        val n = w * h
+        val samples = maxOf(1, n / settings.rotTicks)
+        for (i in 0 until samples) {
+            val c = rng.nextInt(n)
+            val kind = cells[c].toInt()
+            if (kind == CELL_FOOD) {
+                val t = tempRow[c / w]
+                if (t > 0 && rng.nextInt(100) < t) {
+                    // Half of what rots turns into poison, the rest is simply gone.
+                    foodCells--
+                    if (rng.nextInt(2) == 0) {
+                        cells[c] = CELL_POISON.toByte()
+                        poisonCells++
+                    } else {
+                        cells[c] = CELL_EMPTY.toByte()
+                    }
+                }
+            } else if (kind == CELL_POISON) {
+                cells[c] = CELL_EMPTY.toByte()
+                poisonCells--
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- senses
+
+    /** How far the bot sees, in cells, including what own neighbours add. */
     fun visionOf(b: Bot): Int =
-        if (social) 1 + b.genome.traits[Genome.T_VISION] else settings.vision
+        if (social) 1 + b.genome.traits[Genome.T_VISION] + herdSight(b, ownNeighbours(b)) else settings.vision
 
     /** What the bot sees along its heading: 0 or kind/distance of the first object. */
     fun perceptOf(b: Bot): Int {
-        if (social) return socialPerceptOf(b)
+        if (social) return socialPerceptOf(b, herdSight(b, ownNeighbours(b)))
         val dx = DX[b.dir]
         val dy = DY[b.dir]
         var x = b.x
@@ -263,11 +368,11 @@ class World private constructor(val settings: SimSettings) {
         return 0
     }
 
-    private fun socialPerceptOf(b: Bot): Int {
+    private fun socialPerceptOf(b: Bot, extraSight: Int): Int {
         val dx = DX[b.dir]
         val dy = DY[b.dir]
         val scent = b.genome.scent
-        val range = 1 + b.genome.traits[Genome.T_VISION]
+        val range = 1 + b.genome.traits[Genome.T_VISION] + extraSight
         var x = b.x
         var y = b.y
         for (dist in 1..range) {
@@ -289,14 +394,19 @@ class World private constructor(val settings: SimSettings) {
                 return Genome.socialPercept(kind, dist)
             }
         }
-        // Nothing in sight: smell for the nearest scent mark ahead.
-        val reach = 1 + b.genome.traits[Genome.T_SMELL]
-        x = b.x
-        y = b.y
-        for (dist in 1..reach) {
-            x = wrapX(x + dx)
-            y = wrapY(y + dy)
-            val a = y * w + x
+        if (climate) {
+            // Nothing in sight: feel whether the cell ahead suits the bot better or worse.
+            if (dy != 0) {
+                val here = discomfort(b, b.y)
+                val ahead = discomfort(b, b.y + dy)
+                if (ahead < here) return Genome.VIEW_MILDER
+                if (ahead > here) return Genome.VIEW_HARSHER
+            }
+            return 0
+        }
+        if (marksOn) {
+            // Nothing in sight: smell the cell right ahead for a scent mark.
+            val a = wrapY(b.y + dy) * w + wrapX(b.x + dx)
             if (markUntil[a] > tick) {
                 return if (markScent[a].toInt() - 1 == scent) Genome.VIEW_OWN_SCENT
                 else Genome.VIEW_FOREIGN_SCENT
@@ -322,7 +432,7 @@ class World private constructor(val settings: SimSettings) {
     private fun startGeneration(genomes: List<Genome>, families: IntArray, origins: IntArray) {
         cells.fill(CELL_EMPTY.toByte())
         botAt.fill(-1)
-        if (social) {
+        if (marksOn) {
             markScent.fill(0)
             markUntil.fill(0)
         }
@@ -331,6 +441,15 @@ class World private constructor(val settings: SimSettings) {
         poisonAcc = 0f
         foodCells = 0
         poisonCells = 0
+
+        if (climate) {
+            // The hot and the cold edge do not meet: walls close the field at the top and bottom.
+            for (x in 0 until w) {
+                cells[x] = CELL_WALL.toByte()
+                cells[(h - 1) * w + x] = CELL_WALL.toByte()
+            }
+            updateClimate()
+        }
 
         // Walls: the same layout in every generation of this world.
         val wallCount = (w.toLong() * h * settings.wallPct / 100f).toInt()
@@ -432,7 +551,9 @@ class World private constructor(val settings: SimSettings) {
     }
 
     private fun spawn(kind: Int, attempts: Int) {
-        for (attempt in 0 until attempts) {
+        // With a climate some places are refused, so allow a few more tries.
+        val tries = if (climate) attempts + 2 else attempts
+        for (attempt in 0 until tries) {
             val x: Int
             val y: Int
             if (patchX.isNotEmpty()) {
@@ -443,6 +564,17 @@ class World private constructor(val settings: SimSettings) {
             } else {
                 x = rng.nextInt(w)
                 y = rng.nextInt(h)
+            }
+            if (climate) {
+                val t = tempRow[y]
+                if (kind == CELL_FOOD) {
+                    // Twice as much food in full heat, half as much in full cold.
+                    val weight = if (t >= 0) 100 + t else 100 + t / 2
+                    if (rng.nextInt(200) >= weight) continue
+                } else {
+                    // Poison belongs to the heat.
+                    if (rng.nextInt(200) >= 100 + t) continue
+                }
             }
             val c = y * w + x
             if (cells[c].toInt() == CELL_EMPTY) {
@@ -459,6 +591,10 @@ class World private constructor(val settings: SimSettings) {
     fun tick(): Boolean {
         if (wild) return tickWild()
         if (oasesMove) updateOases()
+        if (climate) {
+            if (settings.seasonTicks > 0) updateClimate()
+            if (settings.rotTicks > 0) rotStep()
+        }
         // Food and poison appear at a rate that decays during the generation.
         var rate = settings.foodPerTick
         if (settings.foodHalfLife > 0) {
@@ -506,21 +642,36 @@ class World private constructor(val settings: SimSettings) {
     /** One tick of a bot under the classic rules. */
     private fun stepBot(index: Int) {
         val b = bots[index]
-        act(index, b, settings.poisonDamage, settings.maxEnergy)
+        act(index, b, settings.poisonDamage, settings.maxEnergy, 0)
         b.energy -= 1
         b.age++
         if (b.energy <= 0) kill(index, b)
     }
 
-    /** One tick of a bot under the social rules: abilities, marks, herd warmth. */
+    /** One tick of a bot under the social rules: abilities, herd, climate. */
     private fun stepSocialBot(index: Int) {
         val b = bots[index]
         val traits = b.genome.traits
+        val own = ownNeighbours(b)
+        val herd = herdShield(b, own)
+        val sight = herdSight(b, own)
 
-        // Each point of resistance removes 16 % of poison damage; some always remains.
-        val damage = settings.poisonDamage * (100 - 16 * traits[Genome.T_RESIST]) / 100
+        // Each point of resistance removes 16 % of poison damage; own neighbours take off more.
+        val damage = settings.poisonDamage * (100 - 16 * traits[Genome.T_RESIST]) / 100 * (100 - herd) / 100
         val cap = energyCap(b)
-        act(index, b, damage, cap)
+        act(index, b, damage, cap, sight)
+
+        // Speed: a second action on some ticks. It is paid for, and costs more in the cold.
+        b.speedAcc += traits[Genome.T_SPEED]
+        if (b.speedAcc >= Genome.TRAIT_MAX) {
+            b.speedAcc -= Genome.TRAIT_MAX
+            if (b.energy > 0) {
+                val t = if (climate) tempRow[b.y] else 0
+                val cold = if (t < 0) discomfort(b, b.y) else 0
+                b.costAcc += settings.speedCostPct + cold * 120 / 100
+                act(index, b, damage, cap, sight)
+            }
+        }
 
         if (wild) {
             epBotTicks++
@@ -528,21 +679,31 @@ class World private constructor(val settings: SimSettings) {
             if (b.energy >= cap) reproduce(index, b, false)
         }
 
-        // Standing next to own bots can make the tick free.
-        var pay = true
-        if (b.energy > 0) {
-            val own = ownNeighbours(b)
-            if (own > 0) {
-                b.nearOwn++
-                if (wild) epNear++
-                val chance = minOf(settings.warmthCapPct, own * traits[Genome.T_SOCIAL] * settings.warmthPct)
-                if (chance > 0 && rng.nextInt(100) < chance) {
-                    pay = false
-                    b.warmSaved++
-                }
+        var cost = 100
+        if (own > 0) {
+            b.nearOwn++
+            if (wild) epNear++
+        }
+        if (climate) {
+            cost += discomfort(b, b.y) * settings.climateCostPct / 100
+            // Own neighbours make every tick cheaper, which matters most where ticks are dear.
+            if (herd > 0) {
+                cost = cost * (100 - herd) / 100
+                b.warmSaved++
+            }
+        } else if (own > 0) {
+            // Without a climate: standing next to own bots can make the tick free.
+            val chance = minOf(settings.warmthCapPct, own * traits[Genome.T_SOCIAL] * settings.warmthPct)
+            if (chance > 0 && rng.nextInt(100) < chance) {
+                cost = 0
+                b.warmSaved++
             }
         }
-        if (pay) b.energy -= 1
+        b.lastCost = cost
+        b.lastOwn = own
+        b.costAcc += cost
+        b.energy -= b.costAcc / 100
+        b.costAcc %= 100
         b.age++
         if (b.energy <= 0 || b.age >= b.maxAge) kill(index, b)
     }
@@ -564,9 +725,9 @@ class World private constructor(val settings: SimSettings) {
     }
 
     /** Looks, picks the rule for the current state and view, and performs its action. */
-    private fun act(index: Int, b: Bot, poisonDamage: Int, energyCap: Int) {
+    private fun act(index: Int, b: Bot, poisonDamage: Int, energyCap: Int, extraSight: Int) {
         val g = b.genome
-        val percept = perceptOf(b)
+        val percept = if (social) socialPerceptOf(b, extraSight) else perceptOf(b)
         val rule = b.state * g.percepts + percept
         b.lastRule = rule
         if (b.usage[rule] < Int.MAX_VALUE) b.usage[rule]++
@@ -606,7 +767,7 @@ class World private constructor(val settings: SimSettings) {
                 val c = cells[t].toInt()
                 if (c == CELL_FOOD) {
                     cells[t] = CELL_EMPTY.toByte()
-                    b.energy = minOf(energyCap, b.energy + settings.foodEnergy)
+                    b.energy = minOf(energyCap, b.energy + foodEnergyAt(ty))
                     b.foodEaten++
                     foodCells--
                 } else if (c == CELL_POISON) {
@@ -618,14 +779,13 @@ class World private constructor(val settings: SimSettings) {
             }
             Genome.ACT_MARK -> {
                 // Only reachable in the social layout.
-                val duration = settings.markTicks * g.traits[Genome.T_PHEROMONE]
-                if (duration > 0) {
+                if (marksOn && settings.markTicks > 0) {
                     val c = b.y * w + b.x
                     markScent[c] = (g.scent + 1).toByte()
-                    markUntil[c] = tick + duration
+                    markUntil[c] = tick + settings.markTicks
+                    b.marks++
+                    if (wild) epMarks++
                 }
-                b.marks++
-                if (wild) epMarks++
                 if (settings.trailMark) {
                     // Step forward if the way is clear, so a trail costs no extra turns.
                     val tx = wrapX(b.x + DX[b.dir])
@@ -806,6 +966,10 @@ class World private constructor(val settings: SimSettings) {
 
     private fun tickWild(): Boolean {
         if (oasesMove) updateOases()
+        if (climate) {
+            if (settings.seasonTicks > 0) updateClimate()
+            if (settings.rotTicks > 0) rotStep()
+        }
         // A steady supply, switched off while the field already holds enough.
         val cellCount = w.toLong() * h
         foodAcc += settings.foodPerTick
@@ -913,6 +1077,7 @@ class World private constructor(val settings: SimSettings) {
         for (seen in familySeen) if (seen) lines++
         stats.lineages.add(lines.toFloat())
         stats.scentGrouping.add(measureGrouping(chance))
+        if (climate) addZoneStats(true)
         stats.diversity.add(measureWildDiversity())
 
         epDeaths = 0
@@ -1004,6 +1169,7 @@ class World private constructor(val settings: SimSettings) {
         stats.avgFood.add(if (n > 0) sumFood.toFloat() / n else 0f)
         stats.avgPoison.add(if (n > 0) sumPoison.toFloat() / n else 0f)
         if (social) addSocialStats(sumAge)
+        if (climate) addZoneStats(false)
         // Added last: its size is what readers use as the number of finished generations.
         stats.diversity.add(measureDiversity())
 
@@ -1011,6 +1177,17 @@ class World private constructor(val settings: SimSettings) {
         parentsAvgLifespan = avgLife
         generation++
         breed(newParents)
+    }
+
+    /** Bots per climate zone: the living only, or everybody at the place where they ended up. */
+    private fun addZoneStats(livingOnly: Boolean) {
+        val count = IntArray(3)
+        if (livingOnly) {
+            for (k in 0 until aliveCount) count[zoneOf(bots[alive[k]].y)]++
+        } else {
+            for (b in bots) count[zoneOf(b.y)]++
+        }
+        for (z in 0 until 3) stats.zonePop[z].add(count[z].toFloat())
     }
 
     private fun addSocialStats(sumAge: Long) {
@@ -1135,6 +1312,8 @@ class World private constructor(val settings: SimSettings) {
                 fields.add(b.maxAge)
                 fields.add(b.depth)
                 fields.add(b.children)
+                fields.add(b.speedAcc)
+                fields.add(b.costAcc)
             }
             botList.add(fields)
         }
@@ -1152,6 +1331,9 @@ class World private constructor(val settings: SimSettings) {
         }
         if (wild) {
             for ((name, series) in stats.wildSeries()) statsMap[name] = series.toArray()
+        }
+        if (climate) {
+            for ((name, series) in stats.climateSeries()) statsMap[name] = series.toArray()
         }
 
         val map = linkedMapOf<String, Any?>(
@@ -1176,7 +1358,7 @@ class World private constructor(val settings: SimSettings) {
             "parentsAvgLifespan" to parentsAvgLifespan,
             "stats" to statsMap,
         )
-        if (social) {
+        if (marksOn) {
             map["markScent"] = pack(markScent)
             map["markUntil"] = pack(intsToBytes(markUntil))
         }
@@ -1229,6 +1411,7 @@ class World private constructor(val settings: SimSettings) {
         if (wild) {
             sb.append(",population,births,cross_share,chosen_share,avg_depth,lineages,scent_grouping")
         }
+        if (climate) sb.append(",bots_hot,bots_mild,bots_cold")
         sb.append('\n')
         for (i in 0 until stats.generations) {
             sb.append(i).append(',')
@@ -1242,6 +1425,9 @@ class World private constructor(val settings: SimSettings) {
             }
             if (wild) {
                 for ((_, series) in stats.wildSeries()) sb.append(',').append(series.get(i))
+            }
+            if (climate) {
+                for ((_, series) in stats.climateSeries()) sb.append(',').append(series.get(i))
             }
             sb.append('\n')
         }
@@ -1301,7 +1487,7 @@ class World private constructor(val settings: SimSettings) {
             }
             world.botAt.fill(-1)
 
-            if (settings.social) {
+            if (world.marksOn) {
                 val scent = unpack(o.str("markScent", ""), n)
                 val until = unpack(o.str("markUntil", ""), n * 4)
                 if (scent != null && until != null) {
@@ -1341,6 +1527,10 @@ class World private constructor(val settings: SimSettings) {
                     b.maxAge = maxOf(1, f[16])
                     b.depth = f[17]
                     b.children = f[18]
+                }
+                if (f.size >= 21) {
+                    b.speedAcc = f[19].coerceIn(0, Genome.TRAIT_MAX)
+                    b.costAcc = f[20].coerceIn(0, 99)
                 }
                 list.add(b)
             }
@@ -1397,6 +1587,7 @@ class World private constructor(val settings: SimSettings) {
 
             world.generation = o.int("generation", 0)
             world.tick = o.int("tick", 0)
+            if (world.climate) world.updateClimate()
             world.totalTicks = o.long("totalTicks", 0L)
             world.rng.state = o.long("rng", settings.seed)
             world.foodAcc = o.float("foodAcc", 0f)
@@ -1438,6 +1629,9 @@ class World private constructor(val settings: SimSettings) {
                 }
                 if (settings.wild) {
                     for ((name, target) in world.stats.wildSeries()) target.setAll(fit(series(name)))
+                }
+                if (settings.climate) {
+                    for ((name, target) in world.stats.climateSeries()) target.setAll(fit(series(name)))
                 }
                 world.stats.diversity.setAll(div)
             }

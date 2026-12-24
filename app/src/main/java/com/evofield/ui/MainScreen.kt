@@ -128,7 +128,12 @@ private fun TopBar(frame: Frame, onNavigate: (Screen) -> Unit) {
             Chip(text = "Colour: " + COLOR_MODE_NAMES[mode]) {
                 Sim.engine.setColorMode((mode + 1) % modes)
             }
-            if (s.social) {
+            if (s.climate) {
+                Chip(text = "Climate", selected = frame.showClimate) {
+                    Sim.engine.setShowClimate(!frame.showClimate)
+                }
+            }
+            if (s.social && s.marks && !s.climate) {
                 Chip(text = "Marks", selected = frame.showMarks) {
                     Sim.engine.setShowMarks(!frame.showMarks)
                 }
@@ -264,7 +269,7 @@ private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (B
     val rule = bot.state * bot.percepts + bot.percept
     val nextText = if (bot.alive && rule >= 0 && rule < bot.actions.size) {
         val a = bot.actions[rule].toInt().coerceIn(0, Genome.ACTION_NAMES.size - 1)
-        "sees ${Genome.perceptName(bot.social, bot.percept)} \u2192 ${Genome.ACTION_NAMES[a]}"
+        "sees ${Genome.perceptName(bot.social, bot.percept, frame.settings.climate)} \u2192 ${Genome.ACTION_NAMES[a]}"
     } else {
         "\u2013"
     }
@@ -291,7 +296,8 @@ private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (B
     if (bot.social && bot.traits.size >= Genome.TRAITS) {
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Abilities (points). Blue: this bot. Grey outline: average of all living bots.",
+            text = "Abilities (points). Blue: this bot. Grey outline: average of all living bots. " +
+                "On the field: pale rim = fur, bar = energy of capacity, lines = own neighbours.",
             color = Ink2,
             fontSize = 12.sp,
         )
@@ -305,15 +311,25 @@ private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (B
         )
         Text(
             text = "Sees ${bot.vision} cells ahead  \u00B7  uses ${bot.usableStates} of ${bot.states} states" +
-                "  \u00B7  marks left ${bot.marks}  \u00B7  turns saved by warmth ${bot.warmSaved}",
+                "  \u00B7  own neighbours ${bot.ownNeighbours}  \u00B7  ticks helped by the herd ${bot.warmSaved}",
             color = Ink2,
             fontSize = 12.sp,
         )
+        if (frame.settings.climate) {
+            val t = bot.temperature
+            val place = if (t > 15) "hot" else if (t < -15) "cold" else "mild"
+            Text(
+                text = "Temperature $t ($place)  \u00B7  discomfort ${bot.discomfort} of 100  \u00B7  " +
+                    "last tick cost ${String.format("%.2f", bot.tickCost / 100f)} energy",
+                color = Ink2,
+                fontSize = 12.sp,
+            )
+        }
     }
 
     Spacer(Modifier.height(8.dp))
     val letters = if (bot.social) {
-        "M move, L/R turn, E eat, S step leaving a scent mark, B reproduce."
+        "M move, L/R turn, E eat, S careful step (only onto an empty cell), B reproduce."
     } else {
         "M move, L/R turn, E eat."
     }
@@ -326,7 +342,7 @@ private fun BotDetails(frame: Frame, bot: BotInfo, follow: Boolean, onFollow: (B
     )
     Spacer(Modifier.height(6.dp))
     Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-        GenomeTable(bot)
+        GenomeTable(bot, frame.settings.climate)
     }
 }
 
@@ -335,7 +351,7 @@ private val ActionColors = intArrayOf(
     0xFF7CC4FF.toInt(), // turn left
     0xFF7CC4FF.toInt(), // turn right
     0xFFF2CC60.toInt(), // eat
-    0xFFD2A8FF.toInt(), // step and mark
+    0xFFD2A8FF.toInt(), // careful step
     0xFF7EE787.toInt(), // reproduce
 )
 private const val DimText = 0xFF4B5560.toInt()
@@ -344,7 +360,7 @@ private const val BrightText = 0xFFE6EDF3.toInt()
 
 /** The whole rule table drawn on one canvas, so it stays cheap to refresh every frame. */
 @Composable
-private fun GenomeTable(bot: BotInfo) {
+private fun GenomeTable(bot: BotInfo, climate: Boolean) {
     val cellW = 36.dp
     val cellH = 22.dp
     val labelW = if (bot.social) 96.dp else 68.dp
@@ -393,7 +409,7 @@ private fun GenomeTable(bot: BotInfo) {
                 paint.textAlign = Paint.Align.LEFT
                 paint.color = if (p == bot.percept && bot.alive) BrightText else LabelText
                 paint.isFakeBoldText = p == bot.percept && bot.alive
-                native.drawText(Genome.perceptName(bot.social, p), 0f, y, paint)
+                native.drawText(Genome.perceptName(bot.social, p, climate), 0f, y, paint)
                 paint.textAlign = Paint.Align.CENTER
                 paint.isFakeBoldText = false
                 for (st in 0 until bot.states) {

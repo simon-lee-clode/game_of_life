@@ -115,4 +115,24 @@ class SimTest {
         assertEquals(10, wild.stats.population.size)
         assertTrue(wild.bestGenomes(10).isNotEmpty())
     }
+
+    @Test
+    fun climateWorldSavesAndContinues() {
+        val settings = SimSettings(wild = true, climate = true, patches = true, states = 12, familySpawn = true)
+        val original = World.create(settings)
+        runTo(original, 20)
+        repeat(77) { original.tick() }
+        val json = original.toJson()
+        val loaded = World.fromJson(json)
+        assertEquals(json, loaded.toJson())
+        runTo(original, 30)
+        runTo(loaded, 30)
+        assertEquals(original.toJson(), loaded.toJson())
+        // Hot at the top, cold at the bottom, and the edges closed by walls.
+        assertTrue(original.tempRow[1] > 0)
+        assertTrue(original.tempRow[original.h - 2] < 0)
+        assertEquals(World.CELL_WALL, original.cellAt(0, 0))
+        assertEquals(World.CELL_WALL, original.cellAt(0, original.h - 1))
+        assertEquals(30, original.stats.zonePop[1].size)
+    }
 }

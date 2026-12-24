@@ -171,6 +171,9 @@ class Genome(
         //      then 3 + kind * 3 + distance class (0 next to the bot, 1 near, 2 far)
         const val VIEW_OWN_SCENT = 1
         const val VIEW_FOREIGN_SCENT = 2
+        /** With a climate the same two rows mean: the cell ahead is more / less comfortable. */
+        const val VIEW_MILDER = 1
+        const val VIEW_HARSHER = 2
         const val S_FOOD = 0
         const val S_POISON = 1
         const val S_WALL = 2
@@ -182,7 +185,10 @@ class Genome(
         const val ACT_LEFT = 1
         const val ACT_RIGHT = 2
         const val ACT_EAT = 3
-        /** Leave a scent mark on the bot's own cell and step forward (social layout only). */
+        /**
+         * Step forward only if the cell ahead is empty (social layout only).
+         * Leaves a scent mark behind when marks are switched on.
+         */
         const val ACT_MARK = 4
         /** Divide, or cross with the bot ahead (social layout; has an effect only in the wild mode). */
         const val ACT_REPRODUCE = 5
@@ -194,27 +200,27 @@ class Genome(
         const val T_VISION = 0
         /** Each point removes 16 % of poison damage. */
         const val T_RESIST = 1
-        /** How long the bot's scent marks last. */
-        const val T_PHEROMONE = 2
-        /** Marks are smelled 1 + points cells ahead. */
-        const val T_SMELL = 3
-        /** Strength of herd warmth next to own bots. */
+        /** Protects from cold, a burden in heat. */
+        const val T_FUR = 2
+        /** Points out of 5 are the chance of a second action in a tick; it costs extra, most in the cold. */
+        const val T_SPEED = 3
+        /** What the bot gets from own neighbours: warmth, less poison damage, longer sight. */
         const val T_SOCIAL = 4
         /** Usable internal states: 2 + 2 * points. */
         const val T_MIND = 5
-        /** Energy the bot can store: 50 % of the maximum plus 10 % per point. */
+        /** Fat: energy the bot can store (50 % of the maximum plus 10 % per point) and a little insulation. */
         const val T_RESERVE = 6
         const val TRAITS = 7
         const val TRAIT_MAX = 5
         val TRAIT_NAMES = arrayOf(
-            "vision", "poison resistance", "pheromone", "smell", "sociality", "mind", "reserve",
+            "vision", "poison resistance", "fur", "speed", "herd", "mind", "fat",
         )
-        val TRAIT_SHORT = arrayOf("Vision", "Resist", "Scent", "Smell", "Social", "Mind", "Reserve")
+        val TRAIT_SHORT = arrayOf("Vision", "Resist", "Fur", "Speed", "Herd", "Mind", "Fat")
 
         private const val HEX = "0123456789abcdef"
 
         val ACTION_SYMBOLS = arrayOf("M", "L", "R", "E", "S", "B")
-        val ACTION_NAMES = arrayOf("move", "turn left", "turn right", "eat", "step and mark", "reproduce")
+        val ACTION_NAMES = arrayOf("move", "turn left", "turn right", "eat", "careful step", "reproduce")
         private val CLASSIC_KINDS = arrayOf("food", "poison", "bot", "wall")
         private val SOCIAL_KINDS = arrayOf("food", "poison", "wall", "own", "foreign")
         private val DISTANCE_CLASSES = arrayOf("next", "near", "far")
@@ -226,8 +232,10 @@ class Genome(
             return 3 + kind * 3 + cls
         }
 
-        fun perceptName(social: Boolean, p: Int): String {
+        fun perceptName(social: Boolean, p: Int, climate: Boolean = false): String {
             if (p == 0) return "empty"
+            if (social && climate && p == VIEW_MILDER) return "milder ahead"
+            if (social && climate && p == VIEW_HARSHER) return "harsher ahead"
             if (!social) {
                 val k = (p - 1) / MAX_VISION
                 val d = (p - 1) % MAX_VISION + 1
